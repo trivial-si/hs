@@ -24,6 +24,9 @@ pub struct FollowArgs {
     /// Mute the completion sound; keep the visual cue
     #[arg(long, visible_alias = "no-sound")]
     no_bell: bool,
+    /// Disable desktop notifications on phase completion
+    #[arg(long)]
+    no_notify: bool,
 }
 
 #[derive(Subcommand)]
@@ -35,18 +38,18 @@ pub enum Command {
         /// Focus on an open task by its ID
         #[arg(long)]
         task: Option<TaskId>,
-        /// Focus duration, e.g. 25m, 90s, 1h (bare numbers are minutes)
-        #[arg(long, default_value="25m", value_parser=pomodoro::parse_duration)]
-        focus: i64,
-        /// Short break duration
-        #[arg(long="break", default_value="5m", value_parser=pomodoro::parse_duration)]
-        short_break: i64,
-        /// Long break duration
-        #[arg(long, default_value="15m", value_parser=pomodoro::parse_duration)]
-        long_break: i64,
-        /// Completed focus periods before each long break
-        #[arg(long, default_value="4", value_parser=clap::value_parser!(u32).range(1..))]
-        rounds: u32,
+        /// Focus duration, e.g. 25m, 90s, 1h (bare numbers are minutes; defaults to `hs config pomo`)
+        #[arg(long, value_parser=pomodoro::parse_duration)]
+        focus: Option<i64>,
+        /// Short break duration (defaults to `hs config pomo`)
+        #[arg(long="break", value_parser=pomodoro::parse_duration)]
+        short_break: Option<i64>,
+        /// Long break duration (defaults to `hs config pomo`)
+        #[arg(long, value_parser=pomodoro::parse_duration)]
+        long_break: Option<i64>,
+        /// Completed focus periods before each long break (defaults to `hs config pomo`)
+        #[arg(long, value_parser=clap::value_parser!(u32).range(1..))]
+        rounds: Option<u32>,
         #[command(flatten)]
         follow: FollowArgs,
     },
@@ -71,6 +74,9 @@ pub enum Command {
         /// Mute the completion sound; keep the visual cue
         #[arg(long, visible_alias = "no-sound")]
         no_bell: bool,
+        /// Disable desktop notifications on phase completion
+        #[arg(long)]
+        no_notify: bool,
     },
     /// Show completed/interrupted focus periods and recorded focus/break totals
     Stats,
@@ -99,11 +105,12 @@ pub fn run(
             rounds,
             follow: _,
         } => {
+            let defaults = store.pomodoro_config()?;
             let config = Config {
-                focus_seconds: focus,
-                break_seconds: short_break,
-                long_break_seconds: long_break,
-                rounds,
+                focus_seconds: focus.unwrap_or(defaults.focus_seconds),
+                break_seconds: short_break.unwrap_or(defaults.break_seconds),
+                long_break_seconds: long_break.unwrap_or(defaults.long_break_seconds),
+                rounds: rounds.unwrap_or(defaults.rounds),
             };
             if let Some(id) = task {
                 Some(pomodoro::start_task(store, id.get(), config, now)?)
@@ -125,7 +132,9 @@ pub fn run(
         Command::Resume { .. } => Some(pomodoro::resume(store, now)?),
         Command::Next { .. } => Some(pomodoro::next(store, now)?),
         Command::Stop => pomodoro::stop(store, now)?,
-        Command::Watch { no_bell } => return watch(store, out, no_bell, None),
+        Command::Watch { no_bell, no_notify } => {
+            return watch(store, out, no_bell, no_notify, None);
+        }
         Command::Stats => {
             let totals = pomodoro::statistics(store, now)?;
             if machine {
@@ -151,7 +160,13 @@ pub fn run(
         && session.state() == State::Running
     {
         if !follow.detach && io::stdin().is_terminal() && io::stdout().is_terminal() {
-            return watch(store, out, follow.no_bell, session.phase_id());
+            return watch(
+                store,
+                out,
+                follow.no_bell,
+                follow.no_notify,
+                session.phase_id(),
+            );
         }
         writeln!(
             out,
@@ -203,7 +218,7 @@ pub fn show(out: &mut impl Write, session: Option<&Session>, now: &Moment) -> Re
     Ok(())
 }
 
-fn countdown(seconds: i64) -> String {
+pub(crate) fn countdown(seconds: i64) -> String {
     if seconds >= 3600 {
         format!(
             "{}:{:02}:{:02}",
@@ -213,6 +228,14 @@ fn countdown(seconds: i64) -> String {
         )
     } else {
         format!("{:02}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
+pub(crate) fn phase_notification(phase: Phase) -> (&'static str, &'static str) {
+    match phase {
+        Phase::Focus => ("hs: Focus complete", "Your work period is finished."),
+        Phase::ShortBreak => ("hs: Break complete", "Your short break is finished."),
+        Phase::LongBreak => ("hs: Break complete", "Your long break is finished."),
     }
 }
 
@@ -231,6 +254,7 @@ fn watch(
     store: &mut Store,
     out: &mut impl Write,
     no_bell: bool,
+    no_notify: bool,
     mut watched: Option<i64>,
 ) -> Result<()> {
     let interactive = io::stdout().is_terminal();
@@ -294,6 +318,10 @@ fn watch(
             finish_line(out, animate, previous_line.is_some())?;
             completion(out, &phase, view.session.as_ref(), emphasize)?;
             out.flush()?;
+            if interactive && !no_notify {
+                let (title, body) = phase_notification(phase.phase);
+                let _ = crate::cli::notification::desktop(title, body);
+            }
             if interactive && !no_bell && !crate::cli::notification::ring() {
                 write!(out, "\x07")?;
                 out.flush()?;

@@ -190,21 +190,26 @@ For a backdated start that intersects a completed entry, use `hs add` with an ex
 
 ## Use the interactive terminal interface
 
-Run `hs tui` (or `hs ui`) for a keyboard-driven matrix and inbox. It uses the same database as the ordinary commands and updates when another terminal changes a task or timer. A prominent Pomodoro panel above the matrix shows a large countdown, phase, active task, progress, and the controls available now. Use `hs tui --no-sound` to start muted, or press `b` to toggle sound.
+Run `hs tui` (or `hs ui`) for a keyboard-driven matrix, inbox, and reports view. It uses the same database as the ordinary commands and updates when another terminal changes a task or timer. A prominent Pomodoro panel above the workspace shows a large countdown, phase, active task, progress, and the controls available now. Use `hs tui --no-sound` to start muted (or press `b` to toggle sound) and `hs tui --no-notify` to disable desktop notifications.
 
-Select a task and press **Space** to start focus. Space then pauses or resumes the current Pomodoro. When a phase finishes, the panel shows **00:00**, the completed phase, and the offered next phase: press Space to start that break or focus. Nothing starts automatically. Selecting a different task leaves the current session's Space control unchanged; press **p** to start or switch to the selected task instead. A switch asks for confirmation and names both the current session and the new task. Completion banners and sounds work while the interface stays open.
+Press **`r`** to switch between the **Matrix** tab and the **Reports** tab. The Reports tab displays today's entry timeline alongside proportional weekly bar charts by category and by day, refreshing live while a timer runs.
+
+Select a task and press **Space** to start focus. Space then pauses or resumes the current Pomodoro. When a phase finishes, the panel shows **00:00**, the completed phase, and the offered next phase: press Space to start that break or focus. Nothing starts automatically. Selecting a different task leaves the current session's Space control unchanged; press **p** to start or switch to the selected task instead. A switch asks for confirmation and names both the current session and the new task. Completion banners, sounds, and optional desktop notifications work while the interface stays open.
 
 | Key | Action |
 | --- | --- |
 | Arrow keys | Move between panes spatially: Up / Down between matrix rows and the inbox, Left / Right between quadrants in a row. Up from the inbox returns through the last visited column (left initially). Arrows stop at the outer edges. |
 | `Tab` / `Shift-Tab`, `h` / `l`, or `1` to `5` | Select a quadrant or the inbox. Numbers mean Do, Plan, Drop, Delegate, Inbox. |
-| `j` / `k` | Select the next / previous task; Page Up / Down moves ten tasks, Home / End selects the first / last task. |
+| `j` / `k` | Select the next / previous task (or scroll today's timeline in Reports); Page Up / Down moves ten rows, Home / End jumps to the first / last item. |
+| `r` | Toggle between the Matrix view and Today/Weekly Reports (`Esc` also returns from Reports to Matrix). |
 | `Enter` | Open task details. Page Up / Down scrolls long dialogs. |
 | `/` | Search task names, time labels, categories, and tags; `Esc` clears the applied filter. |
 | `n` | Add a task in the selected quadrant or inbox. |
-| `e` / `u` / `m` | Rename, edit the due date, or move the task to another quadrant. |
+| `e` / `c` / `t` | Rename the task, edit its category, or edit comma-separated tags. |
+| `g` / `o` / `u` / `m` | Edit the time label, edit notes, edit the due date, or move the task to another quadrant. |
 | `d` / `a` | Complete or archive the task after confirmation. Its own timer also stops. |
-| `s` / `p` | Track the selected task or start its default 25/5/15-minute Pomodoro. `p` resumes or advances an existing Pomodoro for that task. |
+| `s` / `S` | Track the selected task (`s`), or start an ad-hoc quick timer (`S`, using `Activity@Category, notes #tag` syntax) without creating a task. |
+| `p` | Start a Pomodoro on the selected task using your `hs config pomo` defaults, or resume/advance its existing Pomodoro. |
 | `Space` | Start focus on the selected task when idle; otherwise pause/resume the current Pomodoro or start its offered break/focus. |
 | `N` | Start the current Pomodoro's offered next phase (alias for Space when ready). |
 | `x` | Stop the displayed timer after confirmation. |
@@ -289,17 +294,21 @@ When a phase ends, `hs pomo next` starts the offered break or focus period. Time
 
 Paused time is excluded from focus and break totals. Breaks appear in Pomodoro statistics only. Regular `hs start`, `hs resume`, and `hs stop` end an open Pomodoro session. Editing or deleting the current Pomodoro work entry interrupts its session.
 
-For a different rhythm, pass durations and a round count when starting a session.
+For a different rhythm, set persistent defaults in your database with `hs config pomo` (used by both `hs pomo start` and `hs tui`), or pass flags to override a single session:
 
 ```sh
+hs config pomo --focus 50m --break 10m --long-break 20m --rounds 2
+hs config pomo            # inspect current defaults
+hs config pomo --reset    # restore 25m / 5m / 15m / 4 rounds
+
 hs pomo start 'Study' --focus 45m --break 10m --long-break 20m --rounds 3
 ```
 
 Bare durations mean minutes. The suffixes `s`, `m`, and `h` select seconds, minutes, and hours. `hs status` also shows an open Pomodoro.
 
-In an interactive terminal, `hs pomo start`, `hs pomo next`, and `hs pomo resume` keep a live countdown open. Finishing work shows **[FOCUS COMPLETE]**; finishing either kind of break shows **[BREAK COMPLETE]**. Both play a short two-note chime. The banner stays visible, and the next phase starts only when you run `hs pomo next`.
+In an interactive terminal, `hs pomo start`, `hs pomo next`, and `hs pomo resume` keep a live countdown open. Finishing work shows **[FOCUS COMPLETE]**; finishing either kind of break shows **[BREAK COMPLETE]**. Both play a short two-note chime and send an optional desktop notification (`notify-send` on Linux, `osascript` on macOS). The banner stays visible, and the next phase starts only when you run `hs pomo next`.
 
-Use `--no-bell` (or `--no-sound`) on these commands for a silent countdown with the same visual cue. Use `--detach` to return to the shell immediately, then `hs pomo watch` to attach again. `watch` also accepts `--no-bell`. Ctrl-C closes the watcher and leaves the timer saved. **Keep a watcher open to receive completion cues**; there is no background notification service. Pausing, stopping, or replacing a watched session closes its watcher without ringing. Attaching to an already-ready phase does not repeat its alert. Each attached watcher alerts independently.
+Use `--no-bell` (or `--no-sound`) for a silent countdown, and `--no-notify` (or `HS_NO_NOTIFY=1`) to skip desktop notifications while keeping the visual cue. Use `--detach` to return to the shell immediately, then `hs pomo watch` to attach again. `watch` also accepts `--no-bell` and `--no-notify`. Ctrl-C closes the watcher and leaves the timer saved. **Keep a watcher or `hs tui` open to receive completion cues**; there is no background notification daemon. Pausing, stopping, or replacing a watched session closes its watcher without ringing. Attaching to an already-ready phase does not repeat its alert. Each attached watcher alerts independently.
 
 Sound uses an installed system audio player (`paplay`, `pw-play`, `aplay`, or `play` on Linux; `afplay` on macOS; PowerShell on Windows), falling back to the terminal bell if playback fails. Audible output depends on the system or terminal's sound settings. `TERM=dumb` uses plain lines, and `NO_COLOR` disables banner styling. Redirected commands return immediately; an explicitly requested `watch` can still print progress to a pipe, without sound or terminal escapes. JSON and MCP output remain silent and do not attach watchers.
 
@@ -311,14 +320,22 @@ Deadlines are stored in SQLite; tracking, Pomodoro, and report commands apply an
 hs config day-start
 hs config day-start 05:30
 hs report --week --group-by category
+hs report --week --category Work --tag backend
+hs report --week --group-by category --timesheet
+hs --json report --week --group-by category --timesheet
 hs report --from 2025-01-13 --to 2025-01-19 --group-by day
 hs export --week --format json > week.json
 hs export --month --format tsv > month.tsv
+hs export --month --category Work --format csv > month.csv
 ```
 
-A new database uses midnight as its workday boundary. With a 05:30 boundary, Monday’s workday runs until 05:30 Tuesday. Weeks begin on Monday at the configured time. `list`, `report`, and `export` default to today’s workday and accept `--week`, `--month`, `--all`, or a date range. Both dates supplied to `--from` and `--to` are inclusive.
+A new database uses midnight as its workday boundary. With a 05:30 boundary, Monday's workday runs until 05:30 Tuesday. Weeks begin on Monday at the configured time. `list`, `report`, and `export` default to today's workday and accept `--week`, `--month`, `--all`, or a date range. Both dates supplied to `--from` and `--to` are inclusive.
 
-The list shows each entry’s full duration in the `ENTRY DURATION` column. Reports count the portion of each interval inside the selected period. A running timer contributes through the instant the report is taken. Grouping by day splits overnight entries at the workday boundary. Grouping by tag allocates an entry’s duration to each of its tags and counts the entry once in the grand total. Exports keep the original timestamps and include clipped duration in seconds and whole minutes. Pomodoro work entries also carry UTC endpoints and the session’s saved IANA timezone. JSON includes the report range and calculation time.
+Both `hs report` and `hs export` accept optional `--category NAME`, `--tag NAME` (case-insensitive), and `--task ID` filters. Combine them to slice reports or exports for a specific client, project, or task. `hs export --format csv` outputs RFC 4180 CSV with proper quoting for commas, quotes, and newlines.
+
+Pass `--timesheet` to `hs report` (with any `--group-by` other than `day`) to render a days-as-columns grid with row and daily totals. With `--json`, `hs --json report --timesheet` emits `kind: "timesheet"` with `days`, `rows`, `daily_totals`, and `total_seconds`.
+
+The list shows each entry's full duration in the `ENTRY DURATION` column. Reports count the portion of each interval inside the selected period. A running timer contributes through the instant the report is taken. Grouping by day splits overnight entries at the workday boundary. Grouping by tag allocates an entry's duration to each of its tags and counts the entry once in the grand total. Exports keep the original timestamps and include clipped duration in seconds and whole minutes. Pomodoro work entries also carry UTC endpoints and the session's saved IANA timezone. JSON includes the report range and calculation time.
 
 Pomodoro focus uses whole seconds of elapsed UTC time. Reports add the seconds across focus segments before converting to minutes and split workdays in the session’s saved timezone. This keeps elapsed time accurate when clocks move forward or back. For an edit in a repeated local hour, you can give an explicit instant such as `hs edit 42 --end '2026-10-25T02:05:00+01:00'`.
 
@@ -340,6 +357,72 @@ hs --json pomo stats
 ```
 
 Successful commands write one JSON object to stdout. Scripts can inspect `schema_version` (currently `1`) and `kind` to identify the view. Durations use seconds and UTC instants use RFC 3339. For example, `hs --json task next` returns the suggested task or `null`, along with its action. Errors produce a nonzero exit status and a JSON object on stderr with `kind` set to `error`. Use `hs export --format json` for individual work entries and their clipped durations.
+
+## Status bar integration (Waybar, tmux, SketchyBar)
+
+`hs status --short` prints a compact single-line summary when a timer or Pomodoro is active (for example `24:12 Writing@Work`, `04:30 short break`, `paused 18:10 Writing`, or `0h 24m Support@Ops`) and prints nothing when idle so bar modules hide cleanly.
+
+**Waybar** (`~/.config/waybar/config.jsonc`):
+
+```jsonc
+"custom/hs": {
+  "exec": "hs status --short",
+  "interval": 5,
+  "hide-empty-text": true
+}
+```
+
+**tmux** (`~/.tmux.conf`):
+
+```tmux
+set -g status-interval 5
+set -g status-right '#(hs status --short) %H:%M'
+```
+
+**SketchyBar** (macOS plugin script):
+
+```sh
+#!/bin/sh
+TEXT="$(hs status --short)"
+if [ -n "$TEXT" ]; then
+  sketchybar --set "$NAME" drawing=on label="$TEXT"
+else
+  sketchybar --set "$NAME" drawing=off
+fi
+```
+
+## Import from Watson or Timewarrior
+
+In addition to [Project Hamster schema-v9 databases](hamster.md), `hs` imports JSON histories from Watson and Timewarrior into its SQLite store with `--dry-run` preview, idempotent re-imports, and atomic conflict rollback:
+
+```sh
+# Watson frames file
+hs import watson ~/.config/watson/frames --dry-run
+hs import watson ~/.config/watson/frames
+
+# Timewarrior export
+timew export > timew.json
+hs import timewarrior timew.json --dry-run
+hs import timewarrior timew.json
+```
+
+Pass `--source-name NAME` if you import from multiple separate histories.
+
+## Sync across machines with JSONL
+
+Use `hs sync export` and `hs sync merge` to keep multiple machines in sync through Git, Syncthing, or any shared folder without conflicting binary SQLite files:
+
+```sh
+# On machine A: write a deterministic, sorted JSONL snapshot
+hs sync export ~/Sync/hs.jsonl
+
+# On machine B: preview, then merge without duplicating existing records
+hs sync merge ~/Sync/hs.jsonl --dry-run
+hs sync merge ~/Sync/hs.jsonl
+hs sync export ~/Sync/hs.jsonl
+```
+
+Exports omit volatile timestamps and sort tasks and entries deterministically, so re-exporting unchanged data produces identical bytes for clean Git diffs. Any active running timer is skipped on export and preserved untouched during merge.
 
 ## Backups and shell completion
 

@@ -10,11 +10,12 @@ Local time tracking, tasks, and focus sessions for your terminal. Written in Rus
 
 **hs by [trivial.si](https://trivial.si)** stores your tasks and time in a local SQLite database. Start from the command line or use the keyboard-driven terminal interface. Timers survive closing the terminal and restarting the computer.
 
-- Track activities with categories and tags; report and export your history.
-- Organize tasks in an Eisenhower matrix and track time against them.
-- Run Pomodoro focus sessions and breaks with optional sound.
-- Import existing Hamster schema-v9 history into a separate database.
-- Use the JSON API or local MCP server when you want an agent to help.
+- Track activities with categories and tags; filter, report (including weekly timesheets), and export to TSV, CSV, or JSON.
+- Organize tasks in an Eisenhower matrix, edit metadata or start ad-hoc timers in the TUI, and review Today/Weekly reports inline.
+- Run Pomodoro focus sessions with configurable defaults, optional sounds, and optional desktop notifications.
+- Import history from Project Hamster (schema v9), Watson, or Timewarrior, and sync across machines with deterministic JSONL files.
+- Display active timers in Waybar, tmux, or SketchyBar via `hs status --short`.
+- Use the JSON API or local MCP server for task classification and weekly reviews.
 
 **Status:** early development, with Linux as the primary supported platform (macOS builds and core tests run in CI; manual testing feedback is welcome). Interfaces may evolve before 1.0; database and behavior changes are documented in the [changelog](CHANGELOG.md). Keep backups of important history.
 
@@ -39,8 +40,8 @@ cargo binstall hs-time
 ```sh
 # Linux x86-64 example (on macOS use `shasum -a 256 -c SHA256SUMS` and the macos archive):
 sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf hs-v0.1.3-linux-x86_64.tar.gz
-install -Dm755 hs-v0.1.3-linux-x86_64/hs "$HOME/.local/bin/hs"
+tar -xzf hs-v0.2.0-linux-x86_64.tar.gz
+install -Dm755 hs-v0.2.0-linux-x86_64/hs "$HOME/.local/bin/hs"
 ```
 
 **Build from source** with Rust 1.88 or newer and a C compiler for the bundled SQLite library:

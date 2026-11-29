@@ -9,7 +9,7 @@ use hs::{
     domain::{
         model::{Entry, format_time},
         pomodoro::{Session, State, Statistics},
-        report::{self, Report, ReportRange},
+        report::{self, Report, ReportRange, Timesheet},
         tasks::{Quadrant, Task, TaskStatus},
         time::Moment,
     },
@@ -21,6 +21,12 @@ pub enum View<'a> {
     Tasks(TaskRead, &'a Tasks, NaiveDate),
     Report {
         data: &'a Report,
+        range: &'a ReportRange,
+        group_by: &'a str,
+        as_of: &'a Moment,
+    },
+    Timesheet {
+        data: &'a Timesheet,
         range: &'a ReportRange,
         group_by: &'a str,
         as_of: &'a Moment,
@@ -159,6 +165,38 @@ impl View<'_> {
                         "groups": groups,
                         "total_seconds": data.total_seconds,
                         "total_minutes": data.total_minutes,
+                        "unresolved_ids": data.unresolved_ids
+                    }),
+                )
+            }
+            Self::Timesheet {
+                data,
+                range,
+                group_by,
+                as_of,
+            } => {
+                let days: Vec<String> = data.days.iter().map(ToString::to_string).collect();
+                let rows: Vec<_> = data
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        json!({
+                            "name": row.name,
+                            "daily_seconds": row.day_seconds,
+                            "total_seconds": row.total_seconds
+                        })
+                    })
+                    .collect();
+                (
+                    "timesheet",
+                    json!({
+                        "group_by": group_by,
+                        "as_of_utc": as_of.utc.to_rfc3339(),
+                        "range": { "start": format_time(range.start), "end": format_time(range.end) },
+                        "days": days,
+                        "rows": rows,
+                        "daily_totals": data.day_totals,
+                        "total_seconds": data.total_seconds,
                         "unresolved_ids": data.unresolved_ids
                     }),
                 )

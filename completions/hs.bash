@@ -85,6 +85,9 @@ _hs() {
             hs,stop)
                 cmd="hs__subcmd__stop"
                 ;;
+            hs,sync)
+                cmd="hs__subcmd__sync"
+                ;;
             hs,tags)
                 cmd="hs__subcmd__tags"
                 ;;
@@ -103,11 +106,17 @@ _hs() {
             hs__subcmd__config,help)
                 cmd="hs__subcmd__config__subcmd__help"
                 ;;
+            hs__subcmd__config,pomo)
+                cmd="hs__subcmd__config__subcmd__pomo"
+                ;;
             hs__subcmd__config__subcmd__help,day-start)
                 cmd="hs__subcmd__config__subcmd__help__subcmd__day__subcmd__start"
                 ;;
             hs__subcmd__config__subcmd__help,help)
                 cmd="hs__subcmd__config__subcmd__help__subcmd__help"
+                ;;
+            hs__subcmd__config__subcmd__help,pomo)
+                cmd="hs__subcmd__config__subcmd__help__subcmd__pomo"
                 ;;
             hs__subcmd__help,activities)
                 cmd="hs__subcmd__help__subcmd__activities"
@@ -178,6 +187,9 @@ _hs() {
             hs__subcmd__help,stop)
                 cmd="hs__subcmd__help__subcmd__stop"
                 ;;
+            hs__subcmd__help,sync)
+                cmd="hs__subcmd__help__subcmd__sync"
+                ;;
             hs__subcmd__help,tags)
                 cmd="hs__subcmd__help__subcmd__tags"
                 ;;
@@ -190,8 +202,17 @@ _hs() {
             hs__subcmd__help__subcmd__config,day-start)
                 cmd="hs__subcmd__help__subcmd__config__subcmd__day__subcmd__start"
                 ;;
+            hs__subcmd__help__subcmd__config,pomo)
+                cmd="hs__subcmd__help__subcmd__config__subcmd__pomo"
+                ;;
             hs__subcmd__help__subcmd__import,hamster)
                 cmd="hs__subcmd__help__subcmd__import__subcmd__hamster"
+                ;;
+            hs__subcmd__help__subcmd__import,timewarrior)
+                cmd="hs__subcmd__help__subcmd__import__subcmd__timewarrior"
+                ;;
+            hs__subcmd__help__subcmd__import,watson)
+                cmd="hs__subcmd__help__subcmd__import__subcmd__watson"
                 ;;
             hs__subcmd__help__subcmd__pomo,next)
                 cmd="hs__subcmd__help__subcmd__pomo__subcmd__next"
@@ -216,6 +237,12 @@ _hs() {
                 ;;
             hs__subcmd__help__subcmd__pomo,watch)
                 cmd="hs__subcmd__help__subcmd__pomo__subcmd__watch"
+                ;;
+            hs__subcmd__help__subcmd__sync,export)
+                cmd="hs__subcmd__help__subcmd__sync__subcmd__export"
+                ;;
+            hs__subcmd__help__subcmd__sync,merge)
+                cmd="hs__subcmd__help__subcmd__sync__subcmd__merge"
                 ;;
             hs__subcmd__help__subcmd__task,add)
                 cmd="hs__subcmd__help__subcmd__task__subcmd__add"
@@ -247,11 +274,23 @@ _hs() {
             hs__subcmd__import,help)
                 cmd="hs__subcmd__import__subcmd__help"
                 ;;
+            hs__subcmd__import,timewarrior)
+                cmd="hs__subcmd__import__subcmd__timewarrior"
+                ;;
+            hs__subcmd__import,watson)
+                cmd="hs__subcmd__import__subcmd__watson"
+                ;;
             hs__subcmd__import__subcmd__help,hamster)
                 cmd="hs__subcmd__import__subcmd__help__subcmd__hamster"
                 ;;
             hs__subcmd__import__subcmd__help,help)
                 cmd="hs__subcmd__import__subcmd__help__subcmd__help"
+                ;;
+            hs__subcmd__import__subcmd__help,timewarrior)
+                cmd="hs__subcmd__import__subcmd__help__subcmd__timewarrior"
+                ;;
+            hs__subcmd__import__subcmd__help,watson)
+                cmd="hs__subcmd__import__subcmd__help__subcmd__watson"
                 ;;
             hs__subcmd__pomo,help)
                 cmd="hs__subcmd__pomo__subcmd__help"
@@ -306,6 +345,24 @@ _hs() {
                 ;;
             hs__subcmd__pomo__subcmd__help,watch)
                 cmd="hs__subcmd__pomo__subcmd__help__subcmd__watch"
+                ;;
+            hs__subcmd__sync,export)
+                cmd="hs__subcmd__sync__subcmd__export"
+                ;;
+            hs__subcmd__sync,help)
+                cmd="hs__subcmd__sync__subcmd__help"
+                ;;
+            hs__subcmd__sync,merge)
+                cmd="hs__subcmd__sync__subcmd__merge"
+                ;;
+            hs__subcmd__sync__subcmd__help,export)
+                cmd="hs__subcmd__sync__subcmd__help__subcmd__export"
+                ;;
+            hs__subcmd__sync__subcmd__help,help)
+                cmd="hs__subcmd__sync__subcmd__help__subcmd__help"
+                ;;
+            hs__subcmd__sync__subcmd__help,merge)
+                cmd="hs__subcmd__sync__subcmd__help__subcmd__merge"
                 ;;
             hs__subcmd__task,add)
                 cmd="hs__subcmd__task__subcmd__add"
@@ -368,7 +425,7 @@ _hs() {
 
     case "${cmd}" in
         hs)
-            opts="-h -V --db --json --help --version api capabilities context mcp task matrix tui ui pomo start add status stop resume edit delete list report export import config backup activities categories tags completions help"
+            opts="-h -V --db --json --help --version api capabilities context mcp task matrix tui ui pomo start add status stop resume edit delete list report export import sync config backup activities categories tags completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -512,7 +569,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__config)
-            opts="-h --db --json --help day-start help"
+            opts="-h --db --json --help day-start pomo help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -548,7 +605,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__config__subcmd__help)
-            opts="day-start help"
+            opts="day-start pomo help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -582,6 +639,54 @@ _hs() {
                 return 0
             fi
             case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__config__subcmd__help__subcmd__pomo)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__config__subcmd__pomo)
+            opts="-h --focus --break --long-break --rounds --reset --db --json --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --focus)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --break)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --long-break)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --rounds)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --db)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -668,7 +773,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__export)
-            opts="-h --today --week --month --all --from --to --format --db --json --help"
+            opts="-h --today --week --month --all --from --to --category --tag --task --format --db --json --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -682,8 +787,20 @@ _hs() {
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
+                --category)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --tag)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --task)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 --format)
-                    COMPREPLY=($(compgen -W "tsv json" -- "${cur}"))
+                    COMPREPLY=($(compgen -W "tsv csv json" -- "${cur}"))
                     return 0
                     ;;
                 --db)
@@ -698,7 +815,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__help)
-            opts="api capabilities context mcp task matrix tui pomo start add status stop resume edit delete list report export import config backup activities categories tags completions help"
+            opts="api capabilities context mcp task matrix tui pomo start add status stop resume edit delete list report export import sync config backup activities categories tags completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -810,7 +927,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__help__subcmd__config)
-            opts="day-start"
+            opts="day-start pomo"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -824,6 +941,20 @@ _hs() {
             return 0
             ;;
         hs__subcmd__help__subcmd__config__subcmd__day__subcmd__start)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__help__subcmd__config__subcmd__pomo)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -908,7 +1039,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__help__subcmd__import)
-            opts="hamster"
+            opts="hamster watson timewarrior"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -922,6 +1053,34 @@ _hs() {
             return 0
             ;;
         hs__subcmd__help__subcmd__import__subcmd__hamster)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__help__subcmd__import__subcmd__timewarrior)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__help__subcmd__import__subcmd__watson)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -1173,6 +1332,48 @@ _hs() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        hs__subcmd__help__subcmd__sync)
+            opts="export merge"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__help__subcmd__sync__subcmd__export)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__help__subcmd__sync__subcmd__merge)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         hs__subcmd__help__subcmd__tags)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
@@ -1328,7 +1529,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__import)
-            opts="-h --db --json --help hamster help"
+            opts="-h --db --json --help hamster watson timewarrior help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1372,7 +1573,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__import__subcmd__help)
-            opts="hamster help"
+            opts="hamster watson timewarrior help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1406,6 +1607,78 @@ _hs() {
                 return 0
             fi
             case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__import__subcmd__help__subcmd__timewarrior)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__import__subcmd__help__subcmd__watson)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__import__subcmd__timewarrior)
+            opts="-h --source-name --dry-run --db --json --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --source-name)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --db)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__import__subcmd__watson)
+            opts="-h --source-name --dry-run --db --json --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --source-name)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --db)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
                 *)
                     COMPREPLY=()
                     ;;
@@ -1638,7 +1911,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__pomo__subcmd__next)
-            opts="-h --detach --no-sound --no-bell --db --json --help"
+            opts="-h --detach --no-sound --no-bell --no-notify --db --json --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1674,7 +1947,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__pomo__subcmd__resume)
-            opts="-h --detach --no-sound --no-bell --db --json --help"
+            opts="-h --detach --no-sound --no-bell --no-notify --db --json --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1692,7 +1965,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__pomo__subcmd__start)
-            opts="-h --task --focus --break --long-break --rounds --detach --no-sound --no-bell --db --json --help"
+            opts="-h --task --focus --break --long-break --rounds --detach --no-sound --no-bell --no-notify --db --json --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1784,7 +2057,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__pomo__subcmd__watch)
-            opts="-h --no-sound --no-bell --db --json --help"
+            opts="-h --no-sound --no-bell --no-notify --db --json --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1802,7 +2075,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__report)
-            opts="-h --today --week --month --all --from --to --group-by --db --json --help"
+            opts="-h --today --week --month --all --from --to --category --tag --task --group-by --timesheet --db --json --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1813,6 +2086,18 @@ _hs() {
                     return 0
                     ;;
                 --to)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --category)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --tag)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --task)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
@@ -1872,7 +2157,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__status)
-            opts="-h --db --json --help"
+            opts="-h --short --db --json --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -1900,6 +2185,116 @@ _hs() {
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
                     ;;
+                --db)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__sync)
+            opts="-h --db --json --help export merge help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --db)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__sync__subcmd__export)
+            opts="-h --db --json --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --db)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__sync__subcmd__help)
+            opts="export merge help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__sync__subcmd__help__subcmd__export)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__sync__subcmd__help__subcmd__help)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__sync__subcmd__help__subcmd__merge)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 4 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        hs__subcmd__sync__subcmd__merge)
+            opts="-h --dry-run --db --json --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
                 --db)
                     COMPREPLY=($(compgen -f "${cur}"))
                     return 0
@@ -2292,7 +2687,7 @@ _hs() {
             return 0
             ;;
         hs__subcmd__tui)
-            opts="-h --no-bell --no-sound --db --json --help"
+            opts="-h --no-bell --no-sound --no-notify --db --json --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0

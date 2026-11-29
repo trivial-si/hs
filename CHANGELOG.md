@@ -2,7 +2,19 @@
 
 ## Unreleased
 
-- Added a workflow and migration comparison with Project Hamster, Timewarrior, Watson, and Taskwarrior.
+## 0.2.0 (2026-11-29)
+
+- Added filtered reporting and exporting (`--category`, `--tag`, `--task`) on `hs report` and `hs export`, plus RFC 4180 CSV export (`hs export --format csv`).
+- Added a days-as-columns timesheet grid (`hs report --timesheet`) in both human table and `--json` (`kind: "timesheet"`) output.
+- Added persistent Pomodoro default configuration (`hs config pomo --focus/--break/--long-break/--rounds/--reset`), used automatically by `hs pomo start` and `hs tui`.
+- Added compact single-line status bar output (`hs status --short`, silent when idle) with Waybar, tmux, and SketchyBar integration guides.
+- Added optional desktop notifications on Pomodoro phase completion (`notify-send` on Linux, `osascript` on macOS) with `--no-notify` and `HS_NO_NOTIFY` opt-outs.
+- Added a Reports tab (`r`) in `hs tui` showing Today's entry timeline and proportional weekly bar charts by category and by day.
+- Added full task metadata editors (`c` category, `t` tags, `g` time label, `o` notes) and ad-hoc quick timer start (`S`) inside `hs tui`.
+- Added transactional, conflict-checked importers for Watson (`hs import watson`) and Timewarrior (`hs import timewarrior`) with `--dry-run` previews.
+- Added deterministic, Git/Syncthing-friendly JSONL sync (`hs sync export PATH` and `hs sync merge PATH [--dry-run]`).
+- Added read-only weekly review workflow guidance to the MCP server instructions (`hs mcp`) and agent guide.
+- Added a workflow and migration comparison with Project Hamster, Timewarrior, Watson, and Taskwarrior (`docs/alternatives.md`).
 
 ## 0.1.3 (2026-11-28)
 

@@ -285,11 +285,17 @@ impl Card {
                 (None, Some(_)) => "[n] Add/select task for focus   [x] Stop tracking".into(),
                 (None, None) => "[n] Add a task, or select one with Tab and j/k".into(),
             };
+            let config = screen.pomo_config;
             Self {
                 heading: "READY TO FOCUS".into(),
-                clock: countdown(Config::default().focus_seconds),
+                clock: countdown(config.focus_seconds),
                 context,
-                detail: "25m focus / 5m break / 15m long break".into(),
+                detail: format!(
+                    "{} focus / {} break / {} long break",
+                    short_duration(config.focus_seconds),
+                    short_duration(config.break_seconds),
+                    short_duration(config.long_break_seconds),
+                ),
                 primary,
                 compact_primary: if selected.is_some() {
                     if current.is_some() {
@@ -318,6 +324,16 @@ impl Card {
                 complete: false,
             }
         }
+    }
+}
+
+fn short_duration(seconds: i64) -> String {
+    if seconds % 3600 == 0 && seconds >= 3600 {
+        format!("{}h", seconds / 3600)
+    } else if seconds % 60 == 0 {
+        format!("{}m", seconds / 60)
+    } else {
+        format!("{seconds}s")
     }
 }
 

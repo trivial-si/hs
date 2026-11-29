@@ -256,6 +256,32 @@ impl Store {
         Ok(())
     }
 
+    pub fn pomodoro_config(&self) -> Result<crate::domain::pomodoro::Config> {
+        pomodoro_config_from(&self.conn)
+    }
+
+    pub fn set_pomodoro_config(&mut self, config: crate::domain::pomodoro::Config) -> Result<()> {
+        config.validate_values()?;
+        self.write(|tx| {
+            for (key, value) in [
+                ("pomo_focus_seconds", config.focus_seconds.to_string()),
+                ("pomo_break_seconds", config.break_seconds.to_string()),
+                (
+                    "pomo_long_break_seconds",
+                    config.long_break_seconds.to_string(),
+                ),
+                ("pomo_rounds", config.rounds.to_string()),
+            ] {
+                tx.execute(
+                    "INSERT INTO settings(key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    params![key, value],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn backup(&self, path: &Path) -> Result<()> {
         let path = literal_path(path)?;
         if path.exists() {
@@ -329,6 +355,44 @@ pub(crate) fn day_start_from(conn: &Connection) -> Result<u32> {
         .ok()
         .filter(|minutes| Workday::new(*minutes).is_ok())
         .ok_or_else(|| Error::Input("Invalid day_start setting in database".into()))
+}
+
+pub(crate) fn pomodoro_config_from(conn: &Connection) -> Result<crate::domain::pomodoro::Config> {
+    let defaults = crate::domain::pomodoro::Config::default();
+    let read_i64 = |key: &str, fallback: i64| -> Result<i64> {
+        let raw: Option<String> = conn
+            .query_row("SELECT value FROM settings WHERE key=?", [key], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        match raw {
+            None => Ok(fallback),
+            Some(text) => text
+                .parse::<i64>()
+                .map_err(|_| Error::Input(format!("Invalid {key} setting in database"))),
+        }
+    };
+    let read_u32 = |key: &str, fallback: u32| -> Result<u32> {
+        let raw: Option<String> = conn
+            .query_row("SELECT value FROM settings WHERE key=?", [key], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        match raw {
+            None => Ok(fallback),
+            Some(text) => text
+                .parse::<u32>()
+                .map_err(|_| Error::Input(format!("Invalid {key} setting in database"))),
+        }
+    };
+    let config = crate::domain::pomodoro::Config {
+        focus_seconds: read_i64("pomo_focus_seconds", defaults.focus_seconds)?,
+        break_seconds: read_i64("pomo_break_seconds", defaults.break_seconds)?,
+        long_break_seconds: read_i64("pomo_long_break_seconds", defaults.long_break_seconds)?,
+        rounds: read_u32("pomo_rounds", defaults.rounds)?,
+    };
+    config.validate_values()?;
+    Ok(config)
 }
 
 /// SQLite can report BUSY indefinitely, or restart an incremental copy on

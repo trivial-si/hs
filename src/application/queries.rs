@@ -49,6 +49,17 @@ pub struct Tasks {
     pub status: Status,
 }
 
+#[derive(Debug)]
+pub struct TuiReports {
+    pub today_entries: Vec<Entry>,
+    pub today_total_seconds: i64,
+    pub week_by_day: report::Report,
+    pub week_by_category: report::Report,
+    pub week_by_quadrant: report::Report,
+    pub week_range: WorkdayRange,
+    pub as_of: Moment,
+}
+
 /// Available continuation for the suggested task, using the same snapshot as its timer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskAction {
@@ -203,6 +214,55 @@ pub fn history_for_period(
 /// All planning records and their work totals, as of a single committed view.
 pub fn tasks(store: &mut Store, now: &Moment) -> Result<Tasks> {
     task_list(store, None, now)
+}
+
+/// Today's entries plus weekly summaries for the interactive TUI reports view.
+pub fn tui_reports(store: &mut Store, now: &Moment) -> Result<TuiReports> {
+    read(store, now, |tx, _, as_of| {
+        let workday = Workday::new(store::day_start_from(tx)?)?;
+        let today_range = workday.range(Period::Today, &[], now, &as_of)?;
+        let week_range = workday.range(Period::Week, &[], now, &as_of)?;
+        let candidates = entry_queries::for_history_range(tx, &week_range)?;
+        let mut week_entries = Vec::new();
+        let mut today_entries = Vec::new();
+        for entry in candidates {
+            if report::in_range_at(&entry, &today_range, &as_of)? {
+                today_entries.push(entry.clone());
+            }
+            if report::in_range_at(&entry, &week_range, &as_of)? {
+                week_entries.push(entry);
+            }
+        }
+        let today_summary = report::summarize_at(
+            &today_entries,
+            &today_range,
+            report::GroupBy::Activity,
+            &as_of,
+        )?;
+        let week_by_day =
+            report::summarize_at(&week_entries, &week_range, report::GroupBy::Day, &as_of)?;
+        let week_by_category = report::summarize_at(
+            &week_entries,
+            &week_range,
+            report::GroupBy::Category,
+            &as_of,
+        )?;
+        let week_by_quadrant = report::summarize_at(
+            &week_entries,
+            &week_range,
+            report::GroupBy::Quadrant,
+            &as_of,
+        )?;
+        Ok(TuiReports {
+            today_entries,
+            today_total_seconds: today_summary.total_seconds,
+            week_by_day,
+            week_by_category,
+            week_by_quadrant,
+            week_range,
+            as_of,
+        })
+    })
 }
 
 pub fn task_list(store: &mut Store, status: Option<TaskStatus>, now: &Moment) -> Result<Tasks> {

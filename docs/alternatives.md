@@ -24,6 +24,10 @@ The built-in matrix and Pomodoro in this comparison are features of hs. Other pr
 
 ## Check the migration path
 
-hs reads [Project Hamster schema-v9 history](hamster.md) into a separate SQLite database. Start with a backup and a dry run, then check a few representative dates and categories. Hamster's desktop interface and D-Bus protocol are outside the scope of that importer.
+hs imports history from three trackers into its own SQLite database, each with `--dry-run` preview and atomic conflict rollback:
 
-hs does not import Timewarrior intervals, Watson frames, or Taskwarrior tasks directly. Keep the source store and any exports for reference. If you try hs alongside another tracker, start with an empty trial database and compare the new workflow before committing to a migration.
+- **Project Hamster (schema v9):** `hs import hamster PATH --dry-run` (see the [Hamster migration guide](hamster.md)). Hamster's desktop interface and D-Bus protocol remain separate.
+- **Watson (`frames` JSON):** `hs import watson ~/.config/watson/frames --dry-run`.
+- **Timewarrior (`timew export` JSON):** `timew export > timew.json && hs import timewarrior timew.json --dry-run`.
+
+hs does not import Taskwarrior tasks directly. Keep your source store and exports for reference, and test with `--db ./trial.db` before committing to a migration. For multi-machine synchronization via Git or Syncthing, use `hs sync export` and `hs sync merge` (see the [user guide](guide.md#sync-across-machines-with-jsonl)).

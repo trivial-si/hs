@@ -15,14 +15,15 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use hs::{
     Error, Result, Store,
     application::{
-        clock,
+        clock, editing,
         interactive::{self, TaskStatusExpectation, TimerAction, TimerExpectation},
         pomodoro, queries, tasks,
     },
     domain::{
         ids::TaskId,
         model::ActivityTemplate,
-        pomodoro::{Phase, PhaseState, State},
+        parse,
+        pomodoro::{Config as PomodoroConfig, Phase, PhaseState, State},
         tasks::{Quadrant, Task, TaskInput, TaskStatus},
         time::Moment,
     },
@@ -51,10 +52,27 @@ enum InputKind {
         id: i64,
         original: String,
     },
+    Category {
+        id: i64,
+        original: Option<String>,
+    },
+    Tags {
+        id: i64,
+        original: Vec<String>,
+    },
+    TimeLabel {
+        id: i64,
+        original: String,
+    },
+    Notes {
+        id: i64,
+        original: String,
+    },
     Due {
         id: i64,
         original: Option<NaiveDate>,
     },
+    QuickStart,
     Search,
 }
 impl InputKind {
@@ -62,7 +80,12 @@ impl InputKind {
         match self {
             Self::Add(_) => "Add task",
             Self::Rename { .. } => "Rename task",
+            Self::Category { .. } => "Edit category",
+            Self::Tags { .. } => "Edit tags",
+            Self::TimeLabel { .. } => "Edit time label",
+            Self::Notes { .. } => "Edit notes",
             Self::Due { .. } => "Due date",
+            Self::QuickStart => "Quick start timer",
             Self::Search => "Search tasks",
         }
     }
@@ -101,6 +124,10 @@ enum Mode {
 
 struct App {
     snapshot: queries::Tasks,
+    reports: Option<queries::TuiReports>,
+    tab: view::Tab,
+    report_scroll: u16,
+    pomo_config: PomodoroConfig,
     active: usize,
     /// Lower quadrant in the most recently visited column, for Up from the inbox.
     inbox_return: usize,
@@ -110,30 +137,44 @@ struct App {
     modal_scroll: u16,
     message: String,
     sound: bool,
+    notify: bool,
     color: bool,
     today: NaiveDate,
     watched: Option<(i64, i64)>,
     cues: usize,
+    desktop_cues: Vec<Phase>,
     dirty: bool,
 }
 
 impl App {
-    fn new(snapshot: queries::Tasks, now: &Moment, no_sound: bool) -> Result<Self> {
+    fn new(
+        snapshot: queries::Tasks,
+        pomo_config: PomodoroConfig,
+        now: &Moment,
+        no_sound: bool,
+        no_notify: bool,
+    ) -> Result<Self> {
         let mut app = Self {
             snapshot,
+            reports: None,
+            tab: view::Tab::Matrix,
+            report_scroll: 0,
+            pomo_config,
             active: 4,
             inbox_return: 2,
             selections: [None; 5],
             filter: String::new(),
             mode: Mode::Browse,
             modal_scroll: 0,
-            message: "Ready. Press ? for keys; q closes the interface and leaves timers saved."
+            message: "Ready. Press ? for keys; r opens reports; q closes and leaves timers saved."
                 .into(),
             sound: !no_sound,
+            notify: !no_notify,
             color: env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
             today: now.local()?.date(),
             watched: None,
             cues: 0,
+            desktop_cues: Vec::new(),
             dirty: false,
         };
         app.reselect();
@@ -274,6 +315,10 @@ impl App {
             }
         }
         self.snapshot = snapshot;
+        self.pomo_config = store.pomodoro_config()?;
+        if self.tab == view::Tab::Reports {
+            self.reports = Some(queries::tui_reports(store, now)?);
+        }
         self.today = now.local()?.date();
         self.reselect();
         self.follow_running();
@@ -314,6 +359,9 @@ impl App {
             if self.sound {
                 self.cues += 1;
             }
+            if self.notify {
+                self.desktop_cues.push(phase);
+            }
         }
         Ok(())
     }
@@ -332,8 +380,23 @@ impl App {
                 title: kind.title(),
                 value: text,
                 hint: match kind {
+                    InputKind::Category { .. } => {
+                        "Category name (empty clears); Enter saves, Esc cancels, Ctrl-U clears"
+                    }
+                    InputKind::Tags { .. } => {
+                        "Comma-separated tags (empty clears); Enter saves, Esc cancels"
+                    }
+                    InputKind::TimeLabel { .. } => {
+                        "Activity label recorded for reports; Enter saves, Esc cancels"
+                    }
+                    InputKind::Notes { .. } => {
+                        "Notes for this task (empty clears); Enter saves, Esc cancels"
+                    }
                     InputKind::Due { .. } => {
                         "YYYY-MM-DD or none; Enter saves, Esc cancels, Ctrl-U clears"
+                    }
+                    InputKind::QuickStart => {
+                        "Activity@Category, notes #tag (optional start like -10); Enter starts"
                     }
                     _ => "Enter saves; Esc cancels; Backspace edits; Ctrl-U clears",
                 },
@@ -343,6 +406,10 @@ impl App {
         };
         view::Screen {
             snapshot: &self.snapshot,
+            reports: self.reports.as_ref(),
+            tab: self.tab,
+            report_scroll: self.report_scroll,
+            pomo_config: self.pomo_config,
             panes: self.panes(),
             active: self.active,
             selected: self.selections[self.active],
@@ -357,7 +424,9 @@ impl App {
     }
 
     fn draw(&mut self, frame: &mut ratatui::Frame<'_>) {
-        self.modal_scroll = view::render(frame, &self.screen());
+        let (modal_scroll, report_scroll) = view::render(frame, &self.screen());
+        self.modal_scroll = modal_scroll;
+        self.report_scroll = report_scroll;
     }
 
     fn input(&mut self, kind: InputKind, text: String) {
@@ -423,6 +492,75 @@ impl App {
                 self.message = format!("Renamed task #{}.", task.id);
                 Ok(Some(id))
             }
+            InputKind::Category { id, original } => {
+                let value = text.trim();
+                let category = (!value.is_empty()).then(|| value.to_owned());
+                self.dirty = true;
+                tasks::edit(store, id, |task| {
+                    if task.status != TaskStatus::Open || task.category != original {
+                        return Err(Error::Conflict(
+                            "This task changed in another terminal. Cancel and reopen the editor."
+                                .into(),
+                        ));
+                    }
+                    task.category = category;
+                    Ok(())
+                })?;
+                self.message = format!("Updated category for task #{id}.");
+                Ok(Some(id))
+            }
+            InputKind::Tags { id, original } => {
+                let tags = editing::parse_tags(text);
+                self.dirty = true;
+                tasks::edit(store, id, |task| {
+                    if task.status != TaskStatus::Open || task.tags != original {
+                        return Err(Error::Conflict(
+                            "This task changed in another terminal. Cancel and reopen the editor."
+                                .into(),
+                        ));
+                    }
+                    task.tags = tags;
+                    Ok(())
+                })?;
+                self.message = format!("Updated tags for task #{id}.");
+                Ok(Some(id))
+            }
+            InputKind::TimeLabel { id, original } => {
+                let activity = text.trim();
+                if activity.is_empty() {
+                    return Err(Error::Input("Time label cannot be empty.".into()));
+                }
+                let activity = activity.to_owned();
+                self.dirty = true;
+                tasks::edit(store, id, |task| {
+                    if task.status != TaskStatus::Open || task.activity != original {
+                        return Err(Error::Conflict(
+                            "This task changed in another terminal. Cancel and reopen the editor."
+                                .into(),
+                        ));
+                    }
+                    task.activity = activity;
+                    Ok(())
+                })?;
+                self.message = format!("Updated time label for task #{id}.");
+                Ok(Some(id))
+            }
+            InputKind::Notes { id, original } => {
+                let description = text.trim().to_owned();
+                self.dirty = true;
+                tasks::edit(store, id, |task| {
+                    if task.status != TaskStatus::Open || task.description != original {
+                        return Err(Error::Conflict(
+                            "This task changed in another terminal. Cancel and reopen the editor."
+                                .into(),
+                        ));
+                    }
+                    task.description = description;
+                    Ok(())
+                })?;
+                self.message = format!("Updated notes for task #{id}.");
+                Ok(Some(id))
+            }
             InputKind::Due { id, original } => {
                 let value = text.trim();
                 let due = if value.is_empty() || value.eq_ignore_ascii_case("none") {
@@ -447,6 +585,26 @@ impl App {
                 })?;
                 self.message = format!("Updated due date for task #{id}.");
                 Ok(Some(id))
+            }
+            InputKind::QuickStart => {
+                let entry = parse::parse_live_entry(text, now.local()?, store.day_start()?)?;
+                if entry.end.is_some() {
+                    return Err(Error::Input(
+                        "Quick start begins a running timer; omit an end time.".into(),
+                    ));
+                }
+                let label = entry.activity.clone();
+                let confirm = self.has_timer();
+                self.request_timer(
+                    store,
+                    TimerAction::QuickStart(Box::new(entry)),
+                    now,
+                    confirm,
+                )?;
+                if !confirm {
+                    self.message = format!("Started tracking \"{}\".", crate::cli::visible(&label));
+                }
+                Ok(None)
             }
         }
     }
@@ -531,7 +689,7 @@ impl App {
     ) -> Result<()> {
         let expected = TimerExpectation::from_status(&self.snapshot.status);
         if confirm {
-            let (title, message) = match action {
+            let (title, message) = match &action {
                 TimerAction::Stop => (
                     "Stop timer",
                     format!("Stop {}? Recorded work is kept.", self.timer_description()),
@@ -541,15 +699,27 @@ impl App {
                     format!(
                         "End {} and track {}? Recorded work is kept.",
                         self.timer_description(),
-                        self.task_label(id)
+                        self.task_label(*id)
+                    ),
+                ),
+                TimerAction::QuickStart(entry) => (
+                    "Switch timer",
+                    format!(
+                        "End {} and start \"{}\"? Recorded work is kept.",
+                        self.timer_description(),
+                        crate::cli::visible(&entry.activity)
                     ),
                 ),
                 TimerAction::Pomodoro(id) => {
                     let mut message = format!(
-                        "End {}?\nStart a new {}-minute focus for {}.\nRecorded work is kept.",
+                        "End {}?\nStart a new {} focus for {}.\nRecorded work is kept.",
                         self.timer_description(),
-                        pomodoro::Config::default().focus_seconds / 60,
-                        self.task_label(id)
+                        if self.pomo_config.focus_seconds % 60 == 0 {
+                            format!("{}-minute", self.pomo_config.focus_seconds / 60)
+                        } else {
+                            format!("{}-second", self.pomo_config.focus_seconds)
+                        },
+                        self.task_label(*id)
                     );
                     if let Some(session) = self.snapshot.status.session.as_ref()
                         && session.state() == State::Ready
@@ -618,9 +788,11 @@ impl App {
                     }
                     KeyCode::Enter => match self.submit(store, kind.clone(), &text, now) {
                         Ok(id) => {
-                            self.refresh(store, now)?;
-                            if let Some(id) = id {
-                                self.select_task(id);
+                            if !matches!(self.mode, Mode::Confirm { .. }) {
+                                self.refresh(store, now)?;
+                                if let Some(id) = id {
+                                    self.select_task(id);
+                                }
                             }
                             return Ok(false);
                         }
@@ -742,6 +914,75 @@ impl App {
                 self.mode = Mode::Help;
                 self.modal_scroll = 0;
             }
+            KeyCode::Char('r') => {
+                self.tab = match self.tab {
+                    view::Tab::Matrix => {
+                        self.reports = Some(queries::tui_reports(store, now)?);
+                        self.report_scroll = 0;
+                        self.message =
+                            "Reports view: today's entries and weekly breakdown. Press r or Esc for matrix."
+                                .into();
+                        view::Tab::Reports
+                    }
+                    view::Tab::Reports => {
+                        self.message = "Matrix view.".into();
+                        view::Tab::Matrix
+                    }
+                };
+            }
+            KeyCode::Char('S') => self.input(InputKind::QuickStart, String::new()),
+            KeyCode::Char('b') => {
+                self.sound = !self.sound;
+                self.message = if self.sound {
+                    "Completion sound enabled."
+                } else {
+                    "Completion sound muted."
+                }
+                .into();
+            }
+            KeyCode::Char(' ') => match self.snapshot.status.session.as_ref().map(|s| s.state()) {
+                Some(State::Running) => {
+                    self.request_timer(store, TimerAction::Pause, now, false)?
+                }
+                Some(State::Paused) => {
+                    self.request_timer(store, TimerAction::Resume, now, false)?
+                }
+                Some(State::Ready) => self.request_timer(store, TimerAction::Next, now, false)?,
+                _ if self.tab == view::Tab::Reports => {
+                    self.message =
+                        "Press r to pick a task in the matrix, or S to start a quick timer.".into();
+                }
+                _ => self.selected_pomodoro(store, now)?,
+            },
+            KeyCode::Char('N') => self.request_timer(store, TimerAction::Next, now, false)?,
+            KeyCode::Char('x') => {
+                if self.has_timer() {
+                    self.request_timer(store, TimerAction::Stop, now, true)?;
+                } else {
+                    self.message = "No active timer.".into();
+                }
+            }
+            _ if self.tab == view::Tab::Reports => match key.code {
+                KeyCode::Esc => {
+                    self.tab = view::Tab::Matrix;
+                    self.message = "Matrix view.".into();
+                }
+                KeyCode::Char('j') | KeyCode::Down => {
+                    self.report_scroll = self.report_scroll.saturating_add(1);
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    self.report_scroll = self.report_scroll.saturating_sub(1);
+                }
+                KeyCode::PageDown => {
+                    self.report_scroll = self.report_scroll.saturating_add(10);
+                }
+                KeyCode::PageUp => {
+                    self.report_scroll = self.report_scroll.saturating_sub(10);
+                }
+                KeyCode::Home => self.report_scroll = 0,
+                KeyCode::End => self.report_scroll = u16::MAX,
+                _ => {}
+            },
             KeyCode::Tab | KeyCode::Char('l') => self.cycle_pane(1),
             KeyCode::BackTab | KeyCode::Char('h') => self.cycle_pane(-1),
             direction @ (KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right) => {
@@ -761,35 +1002,9 @@ impl App {
             }
             KeyCode::Char('/') => self.input(InputKind::Search, self.filter.clone()),
             KeyCode::Char('n') => self.input(InputKind::Add(PANES[self.active]), String::new()),
-            KeyCode::Char('b') => {
-                self.sound = !self.sound;
-                self.message = if self.sound {
-                    "Completion sound enabled."
-                } else {
-                    "Completion sound muted."
-                }
-                .into();
-            }
-            KeyCode::Char(' ') => match self.snapshot.status.session.as_ref().map(|s| s.state()) {
-                Some(State::Running) => {
-                    self.request_timer(store, TimerAction::Pause, now, false)?
-                }
-                Some(State::Paused) => {
-                    self.request_timer(store, TimerAction::Resume, now, false)?
-                }
-                Some(State::Ready) => self.request_timer(store, TimerAction::Next, now, false)?,
-                _ => self.selected_pomodoro(store, now)?,
-            },
             KeyCode::Char('p') => self.selected_pomodoro(store, now)?,
-            KeyCode::Char('N') => self.request_timer(store, TimerAction::Next, now, false)?,
-            KeyCode::Char('x') => {
-                if self.has_timer() {
-                    self.request_timer(store, TimerAction::Stop, now, true)?;
-                } else {
-                    self.message = "No active timer.".into();
-                }
-            }
-            key @ (KeyCode::Enter | KeyCode::Char('e' | 'u' | 'm' | 'd' | 'a' | 's')) => {
+            key @ (KeyCode::Enter
+            | KeyCode::Char('e' | 'c' | 't' | 'g' | 'o' | 'u' | 'm' | 'd' | 'a' | 's')) => {
                 let Some(task) = self.selected().cloned() else {
                     self.message =
                         "No task selected. Press n to create one, or change panes with Tab.".into();
@@ -807,6 +1022,37 @@ impl App {
                             original: task.title.clone(),
                         },
                         task.title,
+                    ),
+                    KeyCode::Char('c') => self.input(
+                        InputKind::Category {
+                            id: task.id,
+                            original: task.category.clone(),
+                        },
+                        task.category.unwrap_or_default(),
+                    ),
+                    KeyCode::Char('t') => {
+                        let initial = task.tags.join(", ");
+                        self.input(
+                            InputKind::Tags {
+                                id: task.id,
+                                original: task.tags,
+                            },
+                            initial,
+                        );
+                    }
+                    KeyCode::Char('g') => self.input(
+                        InputKind::TimeLabel {
+                            id: task.id,
+                            original: task.activity.clone(),
+                        },
+                        task.activity,
+                    ),
+                    KeyCode::Char('o') => self.input(
+                        InputKind::Notes {
+                            id: task.id,
+                            original: task.description.clone(),
+                        },
+                        task.description,
                     ),
                     KeyCode::Char('u') => self.input(
                         InputKind::Due {
@@ -885,16 +1131,23 @@ fn pop_grapheme(text: &mut String) {
     }
 }
 
-/// Sound runs outside the rendering thread. The worker returns only a fallback
-/// decision; it never writes to the terminal while Ratatui owns its contents.
+/// Sound and desktop notifications run outside the rendering thread. Workers
+/// never write to the terminal while Ratatui owns its contents.
 #[derive(Default)]
 struct Sounds {
     workers: Vec<JoinHandle<bool>>,
+    desktop_workers: Vec<JoinHandle<bool>>,
 }
 impl Sounds {
     fn play(&mut self) {
         self.workers
             .push(thread::spawn(crate::cli::notification::ring));
+    }
+    fn notify(&mut self, phase: Phase) {
+        let (title, body) = crate::cli::pomodoro::phase_notification(phase);
+        self.desktop_workers.push(thread::spawn(move || {
+            crate::cli::notification::desktop(title, body)
+        }));
     }
     fn poll(&mut self, enabled: bool) -> Result<()> {
         let mut index = 0;
@@ -909,6 +1162,14 @@ impl Sounds {
                 index += 1;
             }
         }
+        let mut index = 0;
+        while index < self.desktop_workers.len() {
+            if self.desktop_workers[index].is_finished() {
+                let _ = self.desktop_workers.swap_remove(index).join();
+            } else {
+                index += 1;
+            }
+        }
         Ok(())
     }
 }
@@ -917,16 +1178,20 @@ impl Drop for Sounds {
         for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
+        for worker in self.desktop_workers.drain(..) {
+            let _ = worker.join();
+        }
     }
 }
 
-pub(super) fn run(store: &mut Store, no_sound: bool) -> Result<()> {
+pub(super) fn run(store: &mut Store, no_sound: bool, no_notify: bool) -> Result<()> {
     store.set_lock_timeout(Duration::from_millis(75))?;
     let now = clock::now()?;
     let initial = queries::task_list(store, Some(TaskStatus::Open), &now)?;
-    let mut app = App::new(initial, &now, no_sound)?;
-    // Drop terminal guard first on every exit; audio shutdown cannot leave raw
-    // mode active while waiting for a bounded native playback subprocess.
+    let pomo_config = store.pomodoro_config()?;
+    let mut app = App::new(initial, pomo_config, &now, no_sound, no_notify)?;
+    // Drop terminal guard first on every exit; audio/notification shutdown cannot
+    // leave raw mode active while waiting for a bounded subprocess.
     let mut sounds = Sounds::default();
     let mut terminal = terminal::TerminalGuard::enter()?;
     let mut refreshed = Instant::now();
@@ -950,6 +1215,11 @@ pub(super) fn run(store: &mut Store, no_sound: bool) -> Result<()> {
         for _ in 0..std::mem::take(&mut app.cues) {
             if app.sound {
                 sounds.play();
+            }
+        }
+        for phase in std::mem::take(&mut app.desktop_cues) {
+            if app.notify {
+                sounds.notify(phase);
             }
         }
         sounds.poll(app.sound)?;
@@ -1022,7 +1292,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::open(&dir.path().join("ui.db")).unwrap();
         let snapshot = queries::task_list(&mut store, Some(TaskStatus::Open), &moment(0)).unwrap();
-        let mut app = App::new(snapshot, &moment(0), true).unwrap();
+        let mut app =
+            App::new(snapshot, PomodoroConfig::default(), &moment(0), true, true).unwrap();
         app.key(
             &mut store,
             KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
@@ -1038,7 +1309,8 @@ mod tests {
         })
         .unwrap();
         let snapshot = queries::task_list(&mut store, Some(TaskStatus::Open), &moment(0)).unwrap();
-        let mut app = App::new(snapshot, &moment(0), true).unwrap();
+        let mut app =
+            App::new(snapshot, PomodoroConfig::default(), &moment(0), true, true).unwrap();
         assert_eq!(PANES[app.active], Some(Quadrant::Do));
         for (keys, expected) in [
             (vec![KeyCode::Char('5'), KeyCode::Up], Quadrant::Delegate),
@@ -1097,11 +1369,19 @@ mod tests {
         )
         .unwrap();
         let snapshot = queries::task_list(&mut store, Some(TaskStatus::Open), &moment(0)).unwrap();
-        let mut app = App::new(snapshot, &moment(0), false).unwrap();
+        let mut app = App::new(
+            snapshot,
+            PomodoroConfig::default(),
+            &moment(0),
+            false,
+            false,
+        )
+        .unwrap();
         app.input(InputKind::Search, "unfinished search".into());
         pomodoro::next(&mut store, &moment(12)).unwrap();
         app.refresh(&mut store, &moment(12)).unwrap();
         assert_eq!(app.cues, 1);
+        assert_eq!(app.desktop_cues, vec![Phase::Focus]);
         assert!(app.message.contains("[FOCUS COMPLETE]"));
         assert!(app.message.contains("session has since changed"));
         assert!(matches!(&app.mode, Mode::Input { text, .. } if text == "unfinished search"));
@@ -1119,6 +1399,7 @@ mod tests {
             app.cues, 1,
             "mute keeps the visual cue without another sound"
         );
+        assert_eq!(app.desktop_cues, vec![Phase::Focus, Phase::ShortBreak]);
     }
 
     #[test]
@@ -1127,7 +1408,8 @@ mod tests {
         let mut store = Store::open(&dir.path().join("ui.db")).unwrap();
         let task = add_task(&mut store);
         let snapshot = queries::task_list(&mut store, Some(TaskStatus::Open), &moment(0)).unwrap();
-        let mut app = App::new(snapshot, &moment(0), true).unwrap();
+        let mut app =
+            App::new(snapshot, PomodoroConfig::default(), &moment(0), true, true).unwrap();
         app.input(
             InputKind::Rename {
                 id: task.id,
@@ -1181,7 +1463,8 @@ mod tests {
         })
         .unwrap();
         let snapshot = queries::task_list(&mut store, Some(TaskStatus::Open), &moment(0)).unwrap();
-        let mut app = App::new(snapshot, &moment(0), true).unwrap();
+        let mut app =
+            App::new(snapshot, PomodoroConfig::default(), &moment(0), true, true).unwrap();
         for mode in [
             Mode::Help,
             Mode::Details(task.id),
@@ -1233,7 +1516,8 @@ mod tests {
         let mut store = Store::open(&dir.path().join("ui.db")).unwrap();
         add_task(&mut store);
         let snapshot = queries::task_list(&mut store, Some(TaskStatus::Open), &moment(0)).unwrap();
-        let mut app = App::new(snapshot, &moment(0), true).unwrap();
+        let mut app =
+            App::new(snapshot, PomodoroConfig::default(), &moment(0), true, true).unwrap();
         let initial_pane = app.active;
         for (code, modifiers) in [
             (KeyCode::Char('p'), KeyModifiers::CONTROL),
@@ -1308,5 +1592,130 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    fn type_and_enter(app: &mut App, store: &mut Store, text: &str, now: &Moment) {
+        app.key(
+            store,
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            now,
+        )
+        .unwrap();
+        for c in text.chars() {
+            app.key(
+                store,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+                now,
+            )
+            .unwrap();
+        }
+        app.key(
+            store,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            now,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn metadata_editors_quick_start_reports_tab_and_configured_pomodoro_work_end_to_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("ui.db")).unwrap();
+        let custom = PomodoroConfig {
+            focus_seconds: 50 * 60,
+            break_seconds: 10 * 60,
+            long_break_seconds: 20 * 60,
+            rounds: 2,
+        };
+        store.set_pomodoro_config(custom).unwrap();
+        let task = add_task(&mut store);
+        let snapshot = queries::task_list(&mut store, Some(TaskStatus::Open), &moment(0)).unwrap();
+        let mut app = App::new(snapshot, custom, &moment(0), true, true).unwrap();
+
+        // Edit category, tags, time label, and notes via c/t/g/o.
+        app.key(
+            &mut store,
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE),
+            &moment(1),
+        )
+        .unwrap();
+        type_and_enter(&mut app, &mut store, "Engineering", &moment(1));
+        app.key(
+            &mut store,
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE),
+            &moment(2),
+        )
+        .unwrap();
+        type_and_enter(&mut app, &mut store, "rust, release", &moment(2));
+        app.key(
+            &mut store,
+            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+            &moment(3),
+        )
+        .unwrap();
+        type_and_enter(&mut app, &mut store, "Ship v0.2", &moment(3));
+        app.key(
+            &mut store,
+            KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE),
+            &moment(4),
+        )
+        .unwrap();
+        type_and_enter(&mut app, &mut store, "Check checksums", &moment(4));
+
+        let updated = tasks::get(&store, task.id).unwrap();
+        assert_eq!(updated.category.as_deref(), Some("Engineering"));
+        assert_eq!(updated.tags, vec!["release", "rust"]);
+        assert_eq!(updated.activity, "Ship v0.2");
+        assert_eq!(updated.description, "Check checksums");
+
+        // Start a Pomodoro on the selected task and confirm configured 50m duration.
+        app.key(
+            &mut store,
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
+            &moment(5),
+        )
+        .unwrap();
+        app.refresh(&mut store, &moment(5)).unwrap();
+        let session = app.snapshot.status.session.as_ref().unwrap();
+        assert_eq!(session.config().focus_seconds, 50 * 60);
+
+        // Press S to start an ad-hoc quick entry; requires confirmation while Pomodoro runs.
+        app.key(
+            &mut store,
+            KeyEvent::new(KeyCode::Char('S'), KeyModifiers::SHIFT),
+            &moment(10),
+        )
+        .unwrap();
+        type_and_enter(&mut app, &mut store, "Standup@Ops #daily", &moment(10));
+        assert!(matches!(app.mode, Mode::Confirm { .. }));
+        app.key(
+            &mut store,
+            KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+            &moment(10),
+        )
+        .unwrap();
+        app.refresh(&mut store, &moment(10)).unwrap();
+        let current = store.current().unwrap().unwrap();
+        assert_eq!(current.activity, "Standup");
+        assert_eq!(current.category.as_deref(), Some("Ops"));
+        assert_eq!(current.tags, vec!["daily"]);
+
+        // Toggle Reports tab with r, render it, scroll, and Esc back to Matrix.
+        app.key(
+            &mut store,
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
+            &moment(70),
+        )
+        .unwrap();
+        assert!(app.tab == view::Tab::Reports);
+        assert!(app.reports.is_some());
+        draw_app(&mut app, 100, 30);
+        app.key(
+            &mut store,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            &moment(70),
+        )
+        .unwrap();
+        assert!(app.tab == view::Tab::Matrix);
     }
 }

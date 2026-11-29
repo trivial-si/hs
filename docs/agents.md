@@ -139,3 +139,11 @@ The workflow uses the existing tools:
 4. For a preview-only request, show the suggestions without executing them. When the user requested application, call `hs_execute` with the same input and request ID and the preview's `commit_preconditions`. Recover uncertain outcomes with `hs_receipt`; on a revision conflict, reread and reconsider the suggestion.
 
 Classification starts from a request to your MCP client. Running `hs tui` alone does not invoke a model or run classification in the background.
+
+### Weekly review with an MCP client
+
+You can also ask a connected MCP client for a read-only weekly review without enabling any writes:
+
+> Review my hs activity from this week. Summarize time by category and quadrant, list overdue Do and Plan tasks, and call out anything still waiting in my Inbox. Do not modify anything.
+
+The MCP server instructions tell the client to stay read-only unless you explicitly ask for edits, paginate `hs_query` across open tasks and recorded entries until complete, and report totals only from observed records.

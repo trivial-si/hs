@@ -18,6 +18,77 @@ pub enum GroupBy {
     Quadrant,
 }
 
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct EntryFilter {
+    pub category: Option<String>,
+    pub tag: Option<String>,
+    pub task: Option<i64>,
+}
+
+impl EntryFilter {
+    pub fn is_empty(&self) -> bool {
+        self.category.is_none() && self.tag.is_none() && self.task.is_none()
+    }
+
+    pub fn matches(&self, entry: &Entry) -> bool {
+        if let Some(expected) = &self.category {
+            let expected = expected.trim().to_lowercase();
+            let actual = entry
+                .category
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .to_lowercase();
+            if actual != expected {
+                return false;
+            }
+        }
+        if let Some(expected) = &self.tag {
+            let expected = expected.trim().to_lowercase();
+            if !entry
+                .tags
+                .iter()
+                .any(|tag| tag.trim().to_lowercase() == expected)
+            {
+                return false;
+            }
+        }
+        if let Some(task_id) = self.task
+            && entry.task.map(|link| link.id) != Some(task_id)
+        {
+            return false;
+        }
+        true
+    }
+}
+
+pub fn filter_entries(entries: &[Entry], filter: &EntryFilter) -> Vec<Entry> {
+    if filter.is_empty() {
+        return entries.to_vec();
+    }
+    entries
+        .iter()
+        .filter(|entry| filter.matches(entry))
+        .cloned()
+        .collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct TimesheetRow {
+    pub name: String,
+    pub day_seconds: Vec<i64>,
+    pub total_seconds: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Timesheet {
+    pub days: Vec<NaiveDate>,
+    pub rows: Vec<TimesheetRow>,
+    pub day_totals: Vec<i64>,
+    pub total_seconds: i64,
+    pub unresolved_ids: Vec<i64>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Report {
     pub total_minutes: i64,
@@ -246,8 +317,149 @@ pub fn summarize_at(
     })
 }
 
+pub fn timesheet_at(
+    entries: &[Entry],
+    range: &ReportRange,
+    group: GroupBy,
+    now: &Moment,
+) -> Result<Timesheet> {
+    range.validate()?;
+    if group == GroupBy::Day {
+        return Err(Error::Input(
+            "Timesheet already uses days as columns; choose --group-by activity, category, tag, or quadrant.".into(),
+        ));
+    }
+    let workday = range.workday();
+    let mut days = Vec::new();
+    if range.start < range.end {
+        let mut day = workday.date_on_axis(range.start, None)?;
+        loop {
+            if workday.start_on_axis(day, None) >= range.end {
+                break;
+            }
+            if days.len() >= 366 {
+                return Err(Error::Input(
+                    "Timesheet supports up to 366 days; narrow the period with --week, --month, or --from/--to.".into(),
+                ));
+            }
+            days.push(day);
+            day = day
+                .succ_opt()
+                .ok_or_else(|| Error::Input("workday out of range".into()))?;
+        }
+    }
+    let day_index: BTreeMap<String, usize> = days
+        .iter()
+        .enumerate()
+        .map(|(i, day)| (day.to_string(), i))
+        .collect();
+
+    let mut groups = BTreeMap::<Option<String>, Vec<i64>>::new();
+    let mut day_totals = vec![0_i64; days.len()];
+    let mut total_seconds = 0_i64;
+    let mut unresolved_ids = Vec::new();
+    let now_local = now.local()?;
+
+    for entry in entries {
+        let interval = ReportInterval::new(entry, now.utc, now_local);
+        let bounds = range.on_axis(interval.zone);
+        if !interval.in_range(&bounds) {
+            continue;
+        }
+        let Some((start, end)) = interval.clipped(entry.id, &bounds)? else {
+            unresolved_ids.push(entry.id);
+            continue;
+        };
+        let duration = interval.seconds(start, end);
+        total_seconds = checked_total(total_seconds, duration)?;
+
+        let mut per_day = BTreeMap::<Option<String>, i64>::new();
+        interval.group_days(start, end, workday, &mut per_day)?;
+        let mut slots = Vec::new();
+        for (day_key, seconds) in per_day {
+            if let Some(key) = day_key
+                && let Some(&idx) = day_index.get(&key)
+            {
+                day_totals[idx] = checked_total(day_totals[idx], seconds)?;
+                slots.push((idx, seconds));
+            }
+        }
+
+        let keys: Vec<Option<String>> = match group {
+            GroupBy::Activity => vec![Some(entry.activity.clone())],
+            GroupBy::Category => vec![entry.category.clone()],
+            GroupBy::Quadrant => {
+                let quadrant = entry.task.and_then(|task| task.quadrant);
+                vec![quadrant.map(|q| q.label().to_owned())]
+            }
+            GroupBy::Tag => {
+                if entry.tags.is_empty() {
+                    vec![None]
+                } else {
+                    entry
+                        .tags
+                        .iter()
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .map(|t| Some(t.clone()))
+                        .collect()
+                }
+            }
+            GroupBy::Day => unreachable!(),
+        };
+        for key in keys {
+            let row = groups.entry(key).or_insert_with(|| vec![0_i64; days.len()]);
+            for &(idx, seconds) in &slots {
+                row[idx] = checked_total(row[idx], seconds)?;
+            }
+        }
+    }
+
+    unresolved_ids.sort_unstable();
+    let missing_label = match group {
+        GroupBy::Tag => "(untagged)",
+        GroupBy::Quadrant => "Unclassified",
+        _ => "(uncategorized)",
+    };
+    let quote_names =
+        groups.contains_key(&None) && groups.contains_key(&Some(missing_label.to_owned()));
+    let mut rows: Vec<_> = groups
+        .into_iter()
+        .map(|(key, day_seconds)| {
+            let name = match key {
+                Some(name) if quote_names => format!("{name:?}"),
+                Some(name) => name,
+                None => missing_label.to_owned(),
+            };
+            let row_total = day_seconds.iter().copied().sum();
+            TimesheetRow {
+                name,
+                day_seconds,
+                total_seconds: row_total,
+            }
+        })
+        .collect();
+    rows.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+
+    Ok(Timesheet {
+        days,
+        rows,
+        day_totals,
+        total_seconds,
+        unresolved_ids,
+    })
+}
+
 fn tsv_field(field: &str) -> String {
     if field.contains(['\t', '\r', '\n', '"']) {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_owned()
+    }
+}
+
+fn csv_field(field: &str) -> String {
+    if field.contains([',', '\r', '\n', '"']) {
         format!("\"{}\"", field.replace('"', "\"\""))
     } else {
         field.to_owned()
@@ -260,15 +472,50 @@ pub fn export_tsv(entries: &[Entry], range: &ReportRange, now: NaiveDateTime) ->
     export_tsv_at(entries, range, &legacy_now(now))
 }
 
+/// Export matching entries as RFC 4180 CSV with the same columns as TSV.
+pub fn export_csv(entries: &[Entry], range: &ReportRange, now: NaiveDateTime) -> Result<String> {
+    export_csv_at(entries, range, &legacy_now(now))
+}
+
 fn utc_text(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(SecondsFormat::AutoSi, true)
 }
 
 pub fn export_tsv_at(entries: &[Entry], range: &ReportRange, now: &Moment) -> Result<String> {
+    export_delimited_at(entries, range, now, "\t", tsv_field)
+}
+
+pub fn export_csv_at(entries: &[Entry], range: &ReportRange, now: &Moment) -> Result<String> {
+    export_delimited_at(entries, range, now, ",", csv_field)
+}
+
+fn export_delimited_at(
+    entries: &[Entry],
+    range: &ReportRange,
+    now: &Moment,
+    delimiter: &str,
+    quote: fn(&str) -> String,
+) -> Result<String> {
     range.validate()?;
-    let mut text = String::from(
-        "id\tstart\tend\tactivity\tcategory\tdescription\ttags\tminutes\tstate\tseconds\tstart_utc\tend_utc\ttimezone\ttask_id\tquadrant\n",
-    );
+    let header = [
+        "id",
+        "start",
+        "end",
+        "activity",
+        "category",
+        "description",
+        "tags",
+        "minutes",
+        "state",
+        "seconds",
+        "start_utc",
+        "end_utc",
+        "timezone",
+        "task_id",
+        "quadrant",
+    ]
+    .join(delimiter);
+    let mut text = format!("{header}\n");
     let now_local = now.local()?;
     let mut rows: Vec<_> = entries
         .iter()
@@ -329,8 +576,8 @@ pub fn export_tsv_at(entries: &[Entry], range: &ReportRange, now: &Moment) -> Re
                 .unwrap_or_default()
                 .to_owned(),
         ];
-        let row: Vec<_> = fields.iter().map(|field| tsv_field(field)).collect();
-        text.push_str(&row.join("\t"));
+        let row: Vec<_> = fields.iter().map(|field| quote(field)).collect();
+        text.push_str(&row.join(delimiter));
         text.push('\n');
     }
     Ok(text)
@@ -686,5 +933,112 @@ mod tests {
             let ordinary = summarize(&records[..1], &range, group, now).unwrap();
             assert_eq!(ordinary.groups, vec![(label.to_owned(), 15)]);
         }
+    }
+
+    #[test]
+    fn entry_filter_matches_category_tag_and_task_case_insensitively() {
+        use crate::model::EntryTask;
+        let start = time(16, 9, 0, 0);
+        let mut a = entry(start, Some(start + Duration::minutes(30)));
+        a.category = Some("ClientA".into());
+        a.tags = vec!["Billable".into(), "backend".into()];
+        a.task = Some(EntryTask {
+            id: 7,
+            quadrant: None,
+        });
+        let mut b = entry(start, Some(start + Duration::minutes(15)));
+        b.id = 2;
+        b.category = None;
+        b.tags = vec!["internal".into()];
+        let all = [a.clone(), b.clone()];
+
+        let by_cat = filter_entries(
+            &all,
+            &EntryFilter {
+                category: Some("clienta".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(by_cat, vec![a.clone()]);
+
+        let uncategorized = filter_entries(
+            &all,
+            &EntryFilter {
+                category: Some("".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(uncategorized, vec![b.clone()]);
+
+        let by_tag_and_task = filter_entries(
+            &all,
+            &EntryFilter {
+                tag: Some("BILLABLE".into()),
+                task: Some(7),
+                ..Default::default()
+            },
+        );
+        assert_eq!(by_tag_and_task, vec![a]);
+    }
+
+    #[test]
+    fn csv_export_quotes_commas_quotes_newlines_and_preserves_unicode() {
+        let mut row = entry(time(15, 23, 45, 0), Some(time(16, 0, 15, 0)));
+        row.activity = "Writing, Café".into();
+        row.category = Some("Client \"A\"".into());
+        row.description = "line1\nline2".into();
+        row.tags = vec!["alpha".into(), "beta".into()];
+        let day = time(16, 0, 0, 0);
+        let range = ReportRange::new(day.date(), day.date(), 0).unwrap();
+        let csv = export_csv(&[row], &range, day).unwrap();
+        assert_eq!(
+            csv.lines().next().unwrap(),
+            "id,start,end,activity,category,description,tags,minutes,state,seconds,start_utc,end_utc,timezone,task_id,quadrant"
+        );
+        assert!(csv.contains("\"Writing, Café\",\"Client \"\"A\"\"\",\"line1\nline2\""));
+        assert!(csv.contains("\"[\"\"alpha\"\",\"\"beta\"\"]\",15,completed,900"));
+    }
+
+    #[test]
+    fn timesheet_splits_overnight_work_by_workday_and_totals_once_for_multi_tag() {
+        let monday = time(16, 0, 0, 0).date();
+        let sunday = monday + Duration::days(6);
+        let now = legacy_now(time(25, 12, 0, 0));
+        let mut overnight = entry(time(16, 23, 0, 0), Some(time(17, 1, 30, 0)));
+        overnight.activity = "Build".into();
+        overnight.tags = vec!["a".into(), "b".into()];
+        let mut wednesday = entry(time(18, 10, 0, 0), Some(time(18, 11, 0, 0)));
+        wednesday.id = 2;
+        wednesday.activity = "Review".into();
+        let week = ReportRange::new(monday, sunday, 0).unwrap();
+
+        let by_activity = timesheet_at(
+            &[overnight.clone(), wednesday.clone()],
+            &week,
+            GroupBy::Activity,
+            &now,
+        )
+        .unwrap();
+        assert_eq!(by_activity.days.len(), 7);
+        assert_eq!(by_activity.rows.len(), 2);
+        assert_eq!(by_activity.rows[0].name, "Build");
+        assert_eq!(
+            by_activity.rows[0].day_seconds,
+            vec![3600, 5400, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(by_activity.rows[1].name, "Review");
+        assert_eq!(
+            by_activity.rows[1].day_seconds,
+            vec![0, 0, 3600, 0, 0, 0, 0]
+        );
+        assert_eq!(by_activity.day_totals, vec![3600, 5400, 3600, 0, 0, 0, 0]);
+        assert_eq!(by_activity.total_seconds, 12600);
+
+        let by_tag = timesheet_at(&[overnight], &week, GroupBy::Tag, &now).unwrap();
+        assert_eq!(by_tag.rows.len(), 2);
+        assert_eq!(by_tag.total_seconds, 9000);
+        assert_eq!(by_tag.day_totals, vec![3600, 5400, 0, 0, 0, 0, 0]);
+
+        assert!(timesheet_at(&[], &week, GroupBy::Day, &now).is_err());
     }
 }

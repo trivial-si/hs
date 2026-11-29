@@ -1,6 +1,13 @@
-//! Transactional Hamster import workflow; SQLite formats live in storage.
+//! Transactional import workflows for Hamster, Watson, and Timewarrior.
 pub use crate::domain::import::ImportSummary;
-use crate::{Error, Result, Store, storage::hamster::read_snapshot};
+use crate::{
+    Error, Result, Store,
+    domain::time::Moment,
+    storage::{
+        hamster::read_snapshot,
+        importers::{ExternalSnapshot, read_timewarrior_snapshot, read_watson_snapshot},
+    },
+};
 use rusqlite::TransactionBehavior;
 use std::path::Path;
 
@@ -35,6 +42,53 @@ pub fn import_hamster(
         tx.commit()?;
     }
     Ok(summary)
+}
+
+fn import_external(
+    store: &mut Store,
+    snapshot: ExternalSnapshot,
+    source_name: &str,
+    dry_run: bool,
+) -> Result<ImportSummary> {
+    if source_name.trim().is_empty() {
+        return Err(Error::Input(
+            "the import source name cannot be empty".into(),
+        ));
+    }
+    let tx = store
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let summary = snapshot.import_into(&tx, source_name)?;
+    if dry_run {
+        tx.rollback()?;
+    } else {
+        tx.commit()?;
+    }
+    Ok(summary)
+}
+
+/// Import a Watson `frames` JSON file transactionally with conflict detection.
+pub fn import_watson(
+    store: &mut Store,
+    source_path: &Path,
+    source_name: &str,
+    dry_run: bool,
+    now: &Moment,
+) -> Result<ImportSummary> {
+    let snapshot = read_watson_snapshot(source_path, now)?;
+    import_external(store, snapshot, source_name, dry_run)
+}
+
+/// Import a Timewarrior JSON export (`timew export`) transactionally with conflict detection.
+pub fn import_timewarrior(
+    store: &mut Store,
+    source_path: &Path,
+    source_name: &str,
+    dry_run: bool,
+    now: &Moment,
+) -> Result<ImportSummary> {
+    let snapshot = read_timewarrior_snapshot(source_path, now)?;
+    import_external(store, snapshot, source_name, dry_run)
 }
 
 #[cfg(test)]
@@ -269,5 +323,106 @@ mod tests {
         assert!(err.to_string().contains("version 9"));
         assert!(store.entries().unwrap().is_empty());
         assert!(import_hamster(&mut store, &path, "home", Some(1440), false).is_err());
+    }
+
+    #[test]
+    fn watson_import_supports_dry_run_idempotent_rerun_and_conflict_rollback() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("frames");
+        let now = Moment::at("2026-11-29T12:00:00Z".parse().unwrap(), chrono_tz::UTC);
+        fs::write(
+            &path,
+            r#"[
+                ["Backend", 1795856400, 1795860000, ["rust", "api", "rust"], 1795860005, "a1b2c3"],
+                ["Ops", 1795863600, null, [], 1795863600, "d4e5f6"]
+            ]"#,
+        )
+        .unwrap();
+        let mut store = Store::open(&dir.path().join("hs.db")).unwrap();
+
+        let preview = import_watson(&mut store, &path, "watson", true, &now).unwrap();
+        assert_eq!(preview.imported, 2);
+        assert_eq!(preview.unresolved, 1);
+        assert_eq!(preview.activities, 2);
+        assert_eq!(preview.tags, 2);
+        assert!(store.entries().unwrap().is_empty());
+
+        let first = import_watson(&mut store, &path, "watson", false, &now).unwrap();
+        assert_eq!(first, preview);
+        let entries = store.entries().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].activity, "Backend");
+        assert_eq!(entries[0].tags, vec!["api", "rust"]);
+        assert!(entries[0].clock.is_some());
+        assert!(entries[1].end.is_none() && !entries[1].running);
+
+        // Re-importing the exact same file skips everything cleanly.
+        let rerun = import_watson(&mut store, &path, "watson", false, &now).unwrap();
+        assert_eq!((rerun.imported, rerun.skipped), (0, 2));
+
+        // Modifying a previously imported frame conflicts and rolls back a newly added frame too.
+        fs::write(
+            &path,
+            r#"[
+                ["NewWork", 1795850000, 1795851000, [], 1795851000, "new111"],
+                ["Backend", 1795856400, 1795860600, ["rust", "api"], 1795860605, "a1b2c3"]
+            ]"#,
+        )
+        .unwrap();
+        let err = import_watson(&mut store, &path, "watson", false, &now).unwrap_err();
+        assert!(matches!(err, Error::Conflict(ref msg) if msg.contains("a1b2c3")));
+        assert_eq!(store.entries().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn timewarrior_import_handles_shifted_ids_annotations_and_conflict_rollback() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("timew.json");
+        let now = Moment::at("2026-11-29T12:00:00Z".parse().unwrap(), chrono_tz::UTC);
+        fs::write(
+            &path,
+            r#"[
+                {"id": 2, "start": "20261128T090000Z", "end": "20261128T103000Z", "tags": ["Writing", "docs", "rust"], "annotation": "Guide v0.2"},
+                {"id": 1, "start": "20261128T110000Z", "tags": []}
+            ]"#,
+        )
+        .unwrap();
+        let mut store = Store::open(&dir.path().join("hs.db")).unwrap();
+
+        let first = import_timewarrior(&mut store, &path, "timewarrior", false, &now).unwrap();
+        assert_eq!(first.imported, 2);
+        assert_eq!(first.unresolved, 1);
+        let entries = store.entries().unwrap();
+        assert_eq!(entries[0].activity, "Writing");
+        assert_eq!(entries[0].tags, vec!["docs", "rust"]);
+        assert_eq!(entries[0].description, "Guide v0.2");
+        assert_eq!(entries[1].activity, "Timewarrior");
+        assert!(entries[1].end.is_none());
+
+        // Adding a newer interval shifts Timewarrior's @id numbers; old rows must still skip cleanly!
+        fs::write(
+            &path,
+            r#"[
+                {"id": 3, "start": "20261128T090000Z", "end": "20261128T103000Z", "tags": ["Writing", "docs", "rust"], "annotation": "Guide v0.2"},
+                {"id": 2, "start": "20261128T110000Z", "tags": []},
+                {"id": 1, "start": "20261129T080000Z", "end": "20261129T090000Z", "tags": ["Review"]}
+            ]"#,
+        )
+        .unwrap();
+        let incremental =
+            import_timewarrior(&mut store, &path, "timewarrior", false, &now).unwrap();
+        assert_eq!((incremental.imported, incremental.skipped), (1, 2));
+        assert_eq!(store.entries().unwrap().len(), 3);
+
+        // Editing an already imported interval triggers a conflict rollback.
+        fs::write(
+            &path,
+            r#"[
+                {"id": 1, "start": "20261128T090000Z", "end": "20261128T103000Z", "tags": ["Writing"], "annotation": "Edited"}
+            ]"#,
+        )
+        .unwrap();
+        let err = import_timewarrior(&mut store, &path, "timewarrior", false, &now).unwrap_err();
+        assert!(matches!(err, Error::Conflict(_)));
     }
 }

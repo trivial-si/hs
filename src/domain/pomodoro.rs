@@ -39,7 +39,7 @@ impl Config {
         Ok(())
     }
 
-    fn validate_values(self) -> Result<()> {
+    pub(crate) fn validate_values(self) -> Result<()> {
         if self.rounds == 0 {
             return Err(Error::Input(
                 "The long-break interval must be at least one focus period".into(),

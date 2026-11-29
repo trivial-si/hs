@@ -7,5 +7,6 @@ pub mod import;
 pub mod interactive;
 pub mod pomodoro;
 pub mod queries;
+pub mod sync;
 pub mod tasks;
 pub mod workflows;

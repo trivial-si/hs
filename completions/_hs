@@ -233,6 +233,7 @@ _arguments "${_arguments_options[@]}" : \
 '--db=[Use a separate hs database]:PATH:_files' \
 '--no-sound[Keep completion banners without playing sounds]' \
 '--no-bell[Keep completion banners without playing sounds]' \
+'--no-notify[Disable desktop notifications on Pomodoro phase completion]' \
 '--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -243,6 +244,7 @@ _arguments "${_arguments_options[@]}" : \
 '--db=[Use a separate hs database]:PATH:_files' \
 '--no-sound[Keep completion banners without playing sounds]' \
 '--no-bell[Keep completion banners without playing sounds]' \
+'--no-notify[Disable desktop notifications on Pomodoro phase completion]' \
 '--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -267,14 +269,15 @@ _arguments "${_arguments_options[@]}" : \
             (start)
 _arguments "${_arguments_options[@]}" : \
 '--task=[Focus on an open task by its ID]:TASK:_default' \
-'--focus=[Focus duration, e.g. 25m, 90s, 1h (bare numbers are minutes)]:FOCUS:_default' \
-'--break=[Short break duration]:SHORT_BREAK:_default' \
-'--long-break=[Long break duration]:LONG_BREAK:_default' \
-'--rounds=[Completed focus periods before each long break]:ROUNDS:_default' \
+'--focus=[Focus duration, e.g. 25m, 90s, 1h (bare numbers are minutes; defaults to \`hs config pomo\`)]:FOCUS:_default' \
+'--break=[Short break duration (defaults to \`hs config pomo\`)]:SHORT_BREAK:_default' \
+'--long-break=[Long break duration (defaults to \`hs config pomo\`)]:LONG_BREAK:_default' \
+'--rounds=[Completed focus periods before each long break (defaults to \`hs config pomo\`)]:ROUNDS:_default' \
 '--db=[Use a separate hs database]:PATH:_files' \
 '--detach[Return immediately instead of watching in an interactive terminal]' \
 '--no-bell[Mute the completion sound; keep the visual cue]' \
 '--no-sound[Mute the completion sound; keep the visual cue]' \
+'--no-notify[Disable desktop notifications on phase completion]' \
 '--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -303,6 +306,7 @@ _arguments "${_arguments_options[@]}" : \
 '--detach[Return immediately instead of watching in an interactive terminal]' \
 '--no-bell[Mute the completion sound; keep the visual cue]' \
 '--no-sound[Mute the completion sound; keep the visual cue]' \
+'--no-notify[Disable desktop notifications on phase completion]' \
 '--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -314,6 +318,7 @@ _arguments "${_arguments_options[@]}" : \
 '--detach[Return immediately instead of watching in an interactive terminal]' \
 '--no-bell[Mute the completion sound; keep the visual cue]' \
 '--no-sound[Mute the completion sound; keep the visual cue]' \
+'--no-notify[Disable desktop notifications on phase completion]' \
 '--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -332,6 +337,7 @@ _arguments "${_arguments_options[@]}" : \
 '--db=[Use a separate hs database]:PATH:_files' \
 '--no-bell[Mute the completion sound; keep the visual cue]' \
 '--no-sound[Mute the completion sound; keep the visual cue]' \
+'--no-notify[Disable desktop notifications on phase completion]' \
 '--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -423,6 +429,7 @@ _arguments "${_arguments_options[@]}" : \
 (status)
 _arguments "${_arguments_options[@]}" : \
 '--db=[Use a separate hs database]:PATH:_files' \
+'--short[Print a compact one-line status for bars (Waybar, tmux, SketchyBar); empty when idle]' \
 '--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -489,12 +496,16 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 '--from=[First workday, YYYY-MM-DD]:FROM:_default' \
 '--to=[Last workday inclusive, YYYY-MM-DD; defaults to today]:TO:_default' \
+'--category=[Keep only entries in this category (case-insensitive)]:CATEGORY:_default' \
+'--tag=[Keep only entries carrying this tag (case-insensitive)]:TAG:_default' \
+'--task=[Keep only entries linked to this task ID]:TASK:_default' \
 '--group-by=[]:GROUP_BY:(activity category tag day quadrant)' \
 '--db=[Use a separate hs database]:PATH:_files' \
 '(--week --month --all --from --to)--today[Current workday (the default)]' \
 '(--month --all --from --to)--week[Current Monday-based week]' \
 '(--all --from --to)--month[Current calendar month]' \
 '(--from --to)--all[All recorded history]' \
+'--timesheet[Render a days-as-columns timesheet grid]' \
 '--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -504,7 +515,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 '--from=[First workday, YYYY-MM-DD]:FROM:_default' \
 '--to=[Last workday inclusive, YYYY-MM-DD; defaults to today]:TO:_default' \
-'--format=[]:FORMAT:(tsv json)' \
+'--category=[Keep only entries in this category (case-insensitive)]:CATEGORY:_default' \
+'--tag=[Keep only entries carrying this tag (case-insensitive)]:TAG:_default' \
+'--task=[Keep only entries linked to this task ID]:TASK:_default' \
+'--format=[]:FORMAT:(tsv csv json)' \
 '--db=[Use a separate hs database]:PATH:_files' \
 '(--week --month --all --from --to)--today[Current workday (the default)]' \
 '(--month --all --from --to)--week[Current Monday-based week]' \
@@ -543,6 +557,28 @@ _arguments "${_arguments_options[@]}" : \
 ':path:_files' \
 && ret=0
 ;;
+(watson)
+_arguments "${_arguments_options[@]}" : \
+'--source-name=[Stable identity for this source; reuse after moving its file]:SOURCE_NAME:_default' \
+'--db=[Use a separate hs database]:PATH:_files' \
+'--dry-run[Validate and preview without committing imported records]' \
+'--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
+'-h[Print help]' \
+'--help[Print help]' \
+':path:_files' \
+&& ret=0
+;;
+(timewarrior)
+_arguments "${_arguments_options[@]}" : \
+'--source-name=[Stable identity for this source; reuse after moving its file]:SOURCE_NAME:_default' \
+'--db=[Use a separate hs database]:PATH:_files' \
+'--dry-run[Validate and preview without committing imported records]' \
+'--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
+'-h[Print help]' \
+'--help[Print help]' \
+':path:_files' \
+&& ret=0
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 ":: :_hs__subcmd__import__subcmd__help_commands" \
@@ -556,6 +592,81 @@ _arguments "${_arguments_options[@]}" : \
         curcontext="${curcontext%:*:*}:hs-import-help-command-$line[1]:"
         case $line[1] in
             (hamster)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(watson)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(timewarrior)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
+;;
+(sync)
+_arguments "${_arguments_options[@]}" : \
+'--db=[Use a separate hs database]:PATH:_files' \
+'--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
+'-h[Print help]' \
+'--help[Print help]' \
+":: :_hs__subcmd__sync_commands" \
+"*::: :->sync" \
+&& ret=0
+
+    case $state in
+    (sync)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:hs-sync-command-$line[1]:"
+        case $line[1] in
+            (export)
+_arguments "${_arguments_options[@]}" : \
+'--db=[Use a separate hs database]:PATH:_files' \
+'--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
+'-h[Print help]' \
+'--help[Print help]' \
+':path:_files' \
+&& ret=0
+;;
+(merge)
+_arguments "${_arguments_options[@]}" : \
+'--db=[Use a separate hs database]:PATH:_files' \
+'--dry-run[Validate and preview without committing merged records]' \
+'--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
+'-h[Print help]' \
+'--help[Print help]' \
+':path:_files' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_hs__subcmd__sync__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:hs-sync-help-command-$line[1]:"
+        case $line[1] in
+            (export)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(merge)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -596,6 +707,19 @@ _arguments "${_arguments_options[@]}" : \
 '::time:_default' \
 && ret=0
 ;;
+(pomo)
+_arguments "${_arguments_options[@]}" : \
+'--focus=[Default focus duration, e.g. 25m, 50m, 90s (bare numbers are minutes)]:FOCUS:_default' \
+'--break=[Default short break duration]:SHORT_BREAK:_default' \
+'--long-break=[Default long break duration]:LONG_BREAK:_default' \
+'--rounds=[Completed focus periods before each long break]:ROUNDS:_default' \
+'--db=[Use a separate hs database]:PATH:_files' \
+'(--focus --break --long-break --rounds)--reset[Restore built-in Pomodoro defaults (25m / 5m / 15m / 4 rounds)]' \
+'--json[Print versioned JSON for status, reports, matrix, task list/show/next, or pomo status/stats]' \
+'-h[Print help]' \
+'--help[Print help]' \
+&& ret=0
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 ":: :_hs__subcmd__config__subcmd__help_commands" \
@@ -609,6 +733,10 @@ _arguments "${_arguments_options[@]}" : \
         curcontext="${curcontext%:*:*}:hs-config-help-command-$line[1]:"
         case $line[1] in
             (day-start)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(pomo)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -854,6 +982,38 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(watson)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(timewarrior)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+(sync)
+_arguments "${_arguments_options[@]}" : \
+":: :_hs__subcmd__help__subcmd__sync_commands" \
+"*::: :->sync" \
+&& ret=0
+
+    case $state in
+    (sync)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:hs-help-sync-command-$line[1]:"
+        case $line[1] in
+            (export)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(merge)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
         esac
     ;;
 esac
@@ -871,6 +1031,10 @@ _arguments "${_arguments_options[@]}" : \
         curcontext="${curcontext%:*:*}:hs-help-config-command-$line[1]:"
         case $line[1] in
             (day-start)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(pomo)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -934,7 +1098,8 @@ _hs_commands() {
 'report:Show totals for a day, week, month, or date range' \
 'export:Export matching entries and clipped durations' \
 'import:Import history from another time tracker' \
-'config:View or change workday settings' \
+'sync:Export or merge deterministic JSONL files for Git or Syncthing sync' \
+'config:View or change workday and Pomodoro settings' \
 'backup:Create a consistent SQLite backup at a new path' \
 'activities:List activities available for reuse' \
 'categories:List known categories' \
@@ -983,6 +1148,7 @@ _hs__subcmd__completions_commands() {
 _hs__subcmd__config_commands() {
     local commands; commands=(
 'day-start:Print or set the start of a workday (default 00\:00)' \
+'pomo:Print or set default Pomodoro durations (e.g. 50m, 10m, 20m) and rounds' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'hs config commands' commands "$@"
@@ -996,6 +1162,7 @@ _hs__subcmd__config__subcmd__day-start_commands() {
 _hs__subcmd__config__subcmd__help_commands() {
     local commands; commands=(
 'day-start:Print or set the start of a workday (default 00\:00)' \
+'pomo:Print or set default Pomodoro durations (e.g. 50m, 10m, 20m) and rounds' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'hs config help commands' commands "$@"
@@ -1009,6 +1176,16 @@ _hs__subcmd__config__subcmd__help__subcmd__day-start_commands() {
 _hs__subcmd__config__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'hs config help help commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__config__subcmd__help__subcmd__pomo_commands] )) ||
+_hs__subcmd__config__subcmd__help__subcmd__pomo_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs config help pomo commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__config__subcmd__pomo_commands] )) ||
+_hs__subcmd__config__subcmd__pomo_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs config pomo commands' commands "$@"
 }
 (( $+functions[_hs__subcmd__context_commands] )) ||
 _hs__subcmd__context_commands() {
@@ -1052,7 +1229,8 @@ _hs__subcmd__help_commands() {
 'report:Show totals for a day, week, month, or date range' \
 'export:Export matching entries and clipped durations' \
 'import:Import history from another time tracker' \
-'config:View or change workday settings' \
+'sync:Export or merge deterministic JSONL files for Git or Syncthing sync' \
+'config:View or change workday and Pomodoro settings' \
 'backup:Create a consistent SQLite backup at a new path' \
 'activities:List activities available for reuse' \
 'categories:List known categories' \
@@ -1101,6 +1279,7 @@ _hs__subcmd__help__subcmd__completions_commands() {
 _hs__subcmd__help__subcmd__config_commands() {
     local commands; commands=(
 'day-start:Print or set the start of a workday (default 00\:00)' \
+'pomo:Print or set default Pomodoro durations (e.g. 50m, 10m, 20m) and rounds' \
     )
     _describe -t commands 'hs help config commands' commands "$@"
 }
@@ -1108,6 +1287,11 @@ _hs__subcmd__help__subcmd__config_commands() {
 _hs__subcmd__help__subcmd__config__subcmd__day-start_commands() {
     local commands; commands=()
     _describe -t commands 'hs help config day-start commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__help__subcmd__config__subcmd__pomo_commands] )) ||
+_hs__subcmd__help__subcmd__config__subcmd__pomo_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs help config pomo commands' commands "$@"
 }
 (( $+functions[_hs__subcmd__help__subcmd__context_commands] )) ||
 _hs__subcmd__help__subcmd__context_commands() {
@@ -1138,6 +1322,8 @@ _hs__subcmd__help__subcmd__help_commands() {
 _hs__subcmd__help__subcmd__import_commands() {
     local commands; commands=(
 'hamster:Import a Hamster schema-v9 database' \
+'watson:Import a Watson \`frames\` JSON file' \
+'timewarrior:Import a Timewarrior JSON export (\`timew export\`)' \
     )
     _describe -t commands 'hs help import commands' commands "$@"
 }
@@ -1145,6 +1331,16 @@ _hs__subcmd__help__subcmd__import_commands() {
 _hs__subcmd__help__subcmd__import__subcmd__hamster_commands() {
     local commands; commands=()
     _describe -t commands 'hs help import hamster commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__help__subcmd__import__subcmd__timewarrior_commands] )) ||
+_hs__subcmd__help__subcmd__import__subcmd__timewarrior_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs help import timewarrior commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__help__subcmd__import__subcmd__watson_commands] )) ||
+_hs__subcmd__help__subcmd__import__subcmd__watson_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs help import watson commands' commands "$@"
 }
 (( $+functions[_hs__subcmd__help__subcmd__list_commands] )) ||
 _hs__subcmd__help__subcmd__list_commands() {
@@ -1240,6 +1436,24 @@ _hs__subcmd__help__subcmd__stop_commands() {
     local commands; commands=()
     _describe -t commands 'hs help stop commands' commands "$@"
 }
+(( $+functions[_hs__subcmd__help__subcmd__sync_commands] )) ||
+_hs__subcmd__help__subcmd__sync_commands() {
+    local commands; commands=(
+'export:Export all tasks and completed entries to a deterministic JSONL file' \
+'merge:Merge tasks and entries from a JSONL file without duplicating existing records' \
+    )
+    _describe -t commands 'hs help sync commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__help__subcmd__sync__subcmd__export_commands] )) ||
+_hs__subcmd__help__subcmd__sync__subcmd__export_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs help sync export commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__help__subcmd__sync__subcmd__merge_commands] )) ||
+_hs__subcmd__help__subcmd__sync__subcmd__merge_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs help sync merge commands' commands "$@"
+}
 (( $+functions[_hs__subcmd__help__subcmd__tags_commands] )) ||
 _hs__subcmd__help__subcmd__tags_commands() {
     local commands; commands=()
@@ -1308,6 +1522,8 @@ _hs__subcmd__help__subcmd__tui_commands() {
 _hs__subcmd__import_commands() {
     local commands; commands=(
 'hamster:Import a Hamster schema-v9 database' \
+'watson:Import a Watson \`frames\` JSON file' \
+'timewarrior:Import a Timewarrior JSON export (\`timew export\`)' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'hs import commands' commands "$@"
@@ -1321,6 +1537,8 @@ _hs__subcmd__import__subcmd__hamster_commands() {
 _hs__subcmd__import__subcmd__help_commands() {
     local commands; commands=(
 'hamster:Import a Hamster schema-v9 database' \
+'watson:Import a Watson \`frames\` JSON file' \
+'timewarrior:Import a Timewarrior JSON export (\`timew export\`)' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'hs import help commands' commands "$@"
@@ -1334,6 +1552,26 @@ _hs__subcmd__import__subcmd__help__subcmd__hamster_commands() {
 _hs__subcmd__import__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'hs import help help commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__import__subcmd__help__subcmd__timewarrior_commands] )) ||
+_hs__subcmd__import__subcmd__help__subcmd__timewarrior_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs import help timewarrior commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__import__subcmd__help__subcmd__watson_commands] )) ||
+_hs__subcmd__import__subcmd__help__subcmd__watson_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs import help watson commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__import__subcmd__timewarrior_commands] )) ||
+_hs__subcmd__import__subcmd__timewarrior_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs import timewarrior commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__import__subcmd__watson_commands] )) ||
+_hs__subcmd__import__subcmd__watson_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs import watson commands' commands "$@"
 }
 (( $+functions[_hs__subcmd__list_commands] )) ||
 _hs__subcmd__list_commands() {
@@ -1489,6 +1727,49 @@ _hs__subcmd__status_commands() {
 _hs__subcmd__stop_commands() {
     local commands; commands=()
     _describe -t commands 'hs stop commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__sync_commands] )) ||
+_hs__subcmd__sync_commands() {
+    local commands; commands=(
+'export:Export all tasks and completed entries to a deterministic JSONL file' \
+'merge:Merge tasks and entries from a JSONL file without duplicating existing records' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'hs sync commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__sync__subcmd__export_commands] )) ||
+_hs__subcmd__sync__subcmd__export_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs sync export commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__sync__subcmd__help_commands] )) ||
+_hs__subcmd__sync__subcmd__help_commands() {
+    local commands; commands=(
+'export:Export all tasks and completed entries to a deterministic JSONL file' \
+'merge:Merge tasks and entries from a JSONL file without duplicating existing records' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'hs sync help commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__sync__subcmd__help__subcmd__export_commands] )) ||
+_hs__subcmd__sync__subcmd__help__subcmd__export_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs sync help export commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__sync__subcmd__help__subcmd__help_commands] )) ||
+_hs__subcmd__sync__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs sync help help commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__sync__subcmd__help__subcmd__merge_commands] )) ||
+_hs__subcmd__sync__subcmd__help__subcmd__merge_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs sync help merge commands' commands "$@"
+}
+(( $+functions[_hs__subcmd__sync__subcmd__merge_commands] )) ||
+_hs__subcmd__sync__subcmd__merge_commands() {
+    local commands; commands=()
+    _describe -t commands 'hs sync merge commands' commands "$@"
 }
 (( $+functions[_hs__subcmd__tags_commands] )) ||
 _hs__subcmd__tags_commands() {

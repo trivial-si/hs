@@ -18,14 +18,14 @@ use hs::{
     Error, Result, Store,
     application::{
         editing::{EntryEdit, stop_time},
-        import::import_hamster,
-        queries as snapshot, workflows as tracking,
+        import::{import_hamster, import_timewarrior, import_watson},
+        pomodoro as pomo_app, queries as snapshot, sync, workflows as tracking,
     },
     domain::{
         ids::{EntryId, TaskId},
         model::Entry,
-        pomodoro::State,
-        report::{self, GroupBy},
+        pomodoro::{Config as PomodoroConfig, Phase, State},
+        report::{self, EntryFilter, GroupBy, Timesheet},
         time::Moment,
     },
 };
@@ -71,6 +71,9 @@ enum Command {
         /// Keep completion banners without playing sounds
         #[arg(long, visible_alias = "no-bell")]
         no_sound: bool,
+        /// Disable desktop notifications on Pomodoro phase completion
+        #[arg(long)]
+        no_notify: bool,
     },
     /// Run persistent focus and break timers
     Pomo {
@@ -89,7 +92,11 @@ enum Command {
     /// Record a past interval or start an activity with no end time
     Add { input: String },
     /// Show the current activity
-    Status,
+    Status {
+        /// Print a compact one-line status for bars (Waybar, tmux, SketchyBar); empty when idle
+        #[arg(long)]
+        short: bool,
+    },
     /// Stop the current activity
     Stop {
         /// Stop at a clock time, dated time, or signed minute offset
@@ -117,13 +124,20 @@ enum Command {
     Report {
         #[command(flatten)]
         period: PeriodArgs,
+        #[command(flatten)]
+        filter: FilterArgs,
         #[arg(long, value_enum, default_value = "activity")]
         group_by: Group,
+        /// Render a days-as-columns timesheet grid
+        #[arg(long)]
+        timesheet: bool,
     },
     /// Export matching entries and clipped durations
     Export {
         #[command(flatten)]
         period: PeriodArgs,
+        #[command(flatten)]
+        filter: FilterArgs,
         #[arg(long, value_enum, default_value = "tsv")]
         format: ExportFormat,
     },
@@ -132,7 +146,12 @@ enum Command {
         #[command(subcommand)]
         source: ImportCommand,
     },
-    /// View or change workday settings
+    /// Export or merge deterministic JSONL files for Git or Syncthing sync
+    Sync {
+        #[command(subcommand)]
+        command: SyncCommand,
+    },
+    /// View or change workday and Pomodoro settings
     Config {
         #[command(subcommand)]
         setting: Setting,
@@ -174,6 +193,29 @@ struct PeriodArgs {
     to: Option<NaiveDate>,
 }
 
+#[derive(Args, Default)]
+struct FilterArgs {
+    /// Keep only entries in this category (case-insensitive)
+    #[arg(long)]
+    category: Option<String>,
+    /// Keep only entries carrying this tag (case-insensitive)
+    #[arg(long)]
+    tag: Option<String>,
+    /// Keep only entries linked to this task ID
+    #[arg(long)]
+    task: Option<TaskId>,
+}
+
+impl FilterArgs {
+    fn as_filter(&self) -> EntryFilter {
+        EntryFilter {
+            category: self.category.clone(),
+            tag: self.tag.clone(),
+            task: self.task.map(TaskId::get),
+        }
+    }
+}
+
 #[derive(Args)]
 struct EditArgs {
     id: EntryId,
@@ -208,6 +250,39 @@ enum ImportCommand {
         #[arg(long, value_parser=parse_boundary)]
         day_start: Option<u32>,
     },
+    /// Import a Watson `frames` JSON file
+    Watson {
+        path: PathBuf,
+        /// Stable identity for this source; reuse after moving its file
+        #[arg(long, default_value = "watson")]
+        source_name: String,
+        /// Validate and preview without committing imported records
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Import a Timewarrior JSON export (`timew export`)
+    Timewarrior {
+        path: PathBuf,
+        /// Stable identity for this source; reuse after moving its file
+        #[arg(long, default_value = "timewarrior")]
+        source_name: String,
+        /// Validate and preview without committing imported records
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SyncCommand {
+    /// Export all tasks and completed entries to a deterministic JSONL file
+    Export { path: PathBuf },
+    /// Merge tasks and entries from a JSONL file without duplicating existing records
+    Merge {
+        path: PathBuf,
+        /// Validate and preview without committing merged records
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -216,6 +291,24 @@ enum Setting {
     DayStart {
         #[arg(value_parser=parse_boundary)]
         time: Option<u32>,
+    },
+    /// Print or set default Pomodoro durations (e.g. 50m, 10m, 20m) and rounds
+    Pomo {
+        /// Default focus duration, e.g. 25m, 50m, 90s (bare numbers are minutes)
+        #[arg(long, value_parser=pomo_app::parse_duration)]
+        focus: Option<i64>,
+        /// Default short break duration
+        #[arg(long="break", value_parser=pomo_app::parse_duration)]
+        short_break: Option<i64>,
+        /// Default long break duration
+        #[arg(long, value_parser=pomo_app::parse_duration)]
+        long_break: Option<i64>,
+        /// Completed focus periods before each long break
+        #[arg(long, value_parser=clap::value_parser!(u32).range(1..))]
+        rounds: Option<u32>,
+        /// Restore built-in Pomodoro defaults (25m / 5m / 15m / 4 rounds)
+        #[arg(long, conflicts_with_all = ["focus", "short_break", "long_break", "rounds"])]
+        reset: bool,
     },
 }
 
@@ -230,6 +323,7 @@ enum Group {
 #[derive(Clone, Copy, ValueEnum)]
 enum ExportFormat {
     Tsv,
+    Csv,
     Json,
 }
 #[derive(Clone, Copy, ValueEnum)]
@@ -343,7 +437,7 @@ fn execute(cli: Cli) -> Result<()> {
     if machine
         && !matches!(
             &cli.command,
-            Command::Status
+            Command::Status { .. }
                 | Command::Matrix
                 | Command::Report { .. }
                 | Command::Task {
@@ -356,11 +450,15 @@ fn execute(cli: Cli) -> Result<()> {
     {
         return Err(Error::Input("--json supports status, report, matrix, task list/show/next and pomo status/stats. Use export --format json for entry exports.".into()));
     }
-    if let Command::Tui { no_sound } = cli.command {
+    if let Command::Tui {
+        no_sound,
+        no_notify,
+    } = cli.command
+    {
         tui::validate()?;
         let path = cli.db.map(Ok).unwrap_or_else(default_database)?;
         let mut store = Store::open(&path)?;
-        return tui::run(&mut store, no_sound);
+        return tui::run(&mut store, no_sound, no_notify);
     }
     let mut out = io::BufWriter::new(io::stdout().lock());
     if let Command::Completions { shell } = cli.command {
@@ -402,10 +500,17 @@ fn execute(cli: Cli) -> Result<()> {
             "Recorded",
             tracking::add_input(&mut store, &input, &moment)?,
         )?,
-        Command::Status => {
+        Command::Status { short } => {
+            if machine && short {
+                return Err(Error::Input(
+                    "Use either --json or --short with status, not both.".into(),
+                ));
+            }
             let view = snapshot::status(&mut store, &moment)?;
             if machine {
                 crate::cli::output::View::Status(&view).write(&mut out)?;
+            } else if short {
+                show_short_status(&mut out, &view)?;
             } else {
                 match view.current {
                     Some(entry) => show_entry(&mut out, &entry, &view.as_of)?,
@@ -468,9 +573,14 @@ fn execute(cli: Cli) -> Result<()> {
                 show_entry(&mut out, entry, &moment)?;
             }
         }
-        Command::Report { period, group_by } => {
+        Command::Report {
+            period,
+            filter,
+            group_by,
+            timesheet,
+        } => {
             let view = snapshot::history_for_period(&mut store, period.period(), &moment)?;
-            let entries = view.entries;
+            let entries = report::filter_entries(&view.entries, &filter.as_filter());
             let range = view.range;
             let moment = view.as_of;
             let group = match group_by {
@@ -480,53 +590,78 @@ fn execute(cli: Cli) -> Result<()> {
                 Group::Day => GroupBy::Day,
                 Group::Quadrant => GroupBy::Quadrant,
             };
-            let result = report::summarize_at(&entries, &range, group, &moment)?;
-            if machine {
-                let key = group_by
-                    .to_possible_value()
-                    .expect("group is a fixed CLI value");
-                crate::cli::output::View::Report {
-                    data: &result,
-                    range: &range,
-                    group_by: key.get_name(),
-                    as_of: &moment,
+            if timesheet {
+                let sheet = report::timesheet_at(&entries, &range, group, &moment)?;
+                if machine {
+                    let key = group_by
+                        .to_possible_value()
+                        .expect("group is a fixed CLI value");
+                    crate::cli::output::View::Timesheet {
+                        data: &sheet,
+                        range: &range,
+                        group_by: key.get_name(),
+                        as_of: &moment,
+                    }
+                    .write(&mut out)?;
+                } else {
+                    show_timesheet(&mut out, &sheet, &range, group_by)?;
                 }
-                .write(&mut out)?;
             } else {
-                writeln!(out, "{} to {} (end exclusive)", range.start, range.end)?;
-                for (name, seconds) in result.groups_seconds {
-                    writeln!(out, "{}\t{}", duration_seconds(seconds), visible(&name))?;
-                }
-                writeln!(out, "Total\t{}", duration_seconds(result.total_seconds))?;
-                if !result.unresolved_ids.is_empty() {
-                    writeln!(
-                        out,
-                        "Unfinished imported entries excluded from totals: {}",
-                        result
-                            .unresolved_ids
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )?;
-                }
-                if matches!(group_by, Group::Tag) {
-                    writeln!(
-                        out,
-                        "Entries with several tags contribute to each tag. Total counts each entry once."
-                    )?;
+                let result = report::summarize_at(&entries, &range, group, &moment)?;
+                if machine {
+                    let key = group_by
+                        .to_possible_value()
+                        .expect("group is a fixed CLI value");
+                    crate::cli::output::View::Report {
+                        data: &result,
+                        range: &range,
+                        group_by: key.get_name(),
+                        as_of: &moment,
+                    }
+                    .write(&mut out)?;
+                } else {
+                    writeln!(out, "{} to {} (end exclusive)", range.start, range.end)?;
+                    for (name, seconds) in result.groups_seconds {
+                        writeln!(out, "{}\t{}", duration_seconds(seconds), visible(&name))?;
+                    }
+                    writeln!(out, "Total\t{}", duration_seconds(result.total_seconds))?;
+                    if !result.unresolved_ids.is_empty() {
+                        writeln!(
+                            out,
+                            "Unfinished imported entries excluded from totals: {}",
+                            result
+                                .unresolved_ids
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )?;
+                    }
+                    if matches!(group_by, Group::Tag) {
+                        writeln!(
+                            out,
+                            "Entries with several tags contribute to each tag. Total counts each entry once."
+                        )?;
+                    }
                 }
             }
         }
-        Command::Export { period, format } => {
+        Command::Export {
+            period,
+            filter,
+            format,
+        } => {
             let view = snapshot::history_for_period(&mut store, period.period(), &moment)?;
-            let entries = view.entries;
+            let entries = report::filter_entries(&view.entries, &filter.as_filter());
             let range = view.range;
             let moment = view.as_of;
             let now = moment.local()?;
             match format {
                 ExportFormat::Tsv => {
                     write!(out, "{}", report::export_tsv_at(&entries, &range, &moment)?)?
+                }
+                ExportFormat::Csv => {
+                    write!(out, "{}", report::export_csv_at(&entries, &range, &moment)?)?
                 }
                 ExportFormat::Json => {
                     let mut rows = Vec::new();
@@ -549,42 +684,110 @@ fn execute(cli: Cli) -> Result<()> {
                 }
             }
         }
-        Command::Import {
-            source:
-                ImportCommand::Hamster {
-                    path,
-                    source_name,
-                    dry_run,
-                    day_start,
-                },
-        } => {
-            let result = import_hamster(&mut store, &path, &source_name, day_start, dry_run)?;
-            writeln!(
-                out,
-                "{}: {result}",
-                if dry_run { "Preview" } else { "Imported" }
-            )?;
-            if result.unresolved > 0 {
+        Command::Import { source } => match source {
+            ImportCommand::Hamster {
+                path,
+                source_name,
+                dry_run,
+                day_start,
+            } => {
+                let result = import_hamster(&mut store, &path, &source_name, day_start, dry_run)?;
+                show_import_summary(&mut out, result, dry_run)?;
+            }
+            ImportCommand::Watson {
+                path,
+                source_name,
+                dry_run,
+            } => {
+                let result = import_watson(&mut store, &path, &source_name, dry_run, &moment)?;
+                show_import_summary(&mut out, result, dry_run)?;
+            }
+            ImportCommand::Timewarrior {
+                path,
+                source_name,
+                dry_run,
+            } => {
+                let result = import_timewarrior(&mut store, &path, &source_name, dry_run, &moment)?;
+                show_import_summary(&mut out, result, dry_run)?;
+            }
+        },
+        Command::Sync { command } => match command {
+            SyncCommand::Export { path } => {
+                let summary = sync::export_jsonl(&mut store, &path)?;
+                write!(
+                    out,
+                    "Exported {} tasks and {} entries to {}.",
+                    summary.tasks,
+                    summary.entries,
+                    path.display()
+                )?;
+                if summary.skipped_running > 0 {
+                    write!(out, " (skipped {} active timer)", summary.skipped_running)?;
+                }
+                writeln!(out)?;
+            }
+            SyncCommand::Merge { path, dry_run } => {
+                let summary = sync::merge_jsonl(&mut store, &path, dry_run)?;
                 writeln!(
                     out,
-                    "{}use `hs list --all` and `hs edit ID --end TIME` to finish imported open entries.",
-                    if dry_run {
-                        "After importing, "
-                    } else {
-                        "To review them, "
-                    }
+                    "{}: {} tasks imported, {} tasks updated, {} tasks skipped; {} entries imported, {} entries skipped.",
+                    if dry_run { "Preview" } else { "Merged" },
+                    summary.tasks_imported,
+                    summary.tasks_updated,
+                    summary.tasks_skipped,
+                    summary.entries_imported,
+                    summary.entries_skipped
                 )?;
             }
-        }
-        Command::Config {
-            setting: Setting::DayStart { time },
-        } => {
-            if let Some(time) = time {
-                store.set_day_start(time)?;
+        },
+        Command::Config { setting } => match setting {
+            Setting::DayStart { time } => {
+                if let Some(time) = time {
+                    store.set_day_start(time)?;
+                }
+                let value = store.day_start()?;
+                writeln!(out, "{:02}:{:02}", value / 60, value % 60)?;
             }
-            let value = store.day_start()?;
-            writeln!(out, "{:02}:{:02}", value / 60, value % 60)?;
-        }
+            Setting::Pomo {
+                focus,
+                short_break,
+                long_break,
+                rounds,
+                reset,
+            } => {
+                if reset {
+                    store.set_pomodoro_config(PomodoroConfig::default())?;
+                } else if focus.is_some()
+                    || short_break.is_some()
+                    || long_break.is_some()
+                    || rounds.is_some()
+                {
+                    let mut config = store.pomodoro_config()?;
+                    if let Some(secs) = focus {
+                        config.focus_seconds = secs;
+                    }
+                    if let Some(secs) = short_break {
+                        config.break_seconds = secs;
+                    }
+                    if let Some(secs) = long_break {
+                        config.long_break_seconds = secs;
+                    }
+                    if let Some(count) = rounds {
+                        config.rounds = count;
+                    }
+                    store.set_pomodoro_config(config)?;
+                }
+                let config = store.pomodoro_config()?;
+                writeln!(
+                    out,
+                    "focus: {}  break: {}  long-break: {}  rounds: {}",
+                    format_config_duration(config.focus_seconds),
+                    format_config_duration(config.break_seconds),
+                    format_config_duration(config.long_break_seconds),
+                    config.rounds
+                )?;
+            }
+        },
         Command::Backup { path } => {
             snapshot::status(&mut store, &moment)?;
             store.backup(&path)?;
@@ -760,6 +963,183 @@ pub(crate) fn duration_seconds(seconds: i64) -> String {
     } else {
         format!("{base} {:02}s", seconds % 60)
     }
+}
+
+fn format_config_duration(seconds: i64) -> String {
+    if seconds % 3600 == 0 {
+        format!("{}h", seconds / 3600)
+    } else if seconds % 60 == 0 {
+        format!("{}m", seconds / 60)
+    } else {
+        format!("{seconds}s")
+    }
+}
+
+fn short_cell_duration(seconds: i64) -> String {
+    if seconds <= 0 {
+        return "-".into();
+    }
+    let hours = seconds / 3600;
+    let mins = (seconds / 60) % 60;
+    let secs = seconds % 60;
+    if hours > 0 && secs == 0 {
+        format!("{hours}h{mins:02}m")
+    } else if hours > 0 {
+        format!("{hours}h{mins:02}m{secs:02}s")
+    } else if mins > 0 && secs == 0 {
+        format!("{mins}m")
+    } else if mins > 0 {
+        format!("{mins}m{secs:02}s")
+    } else {
+        format!("{secs}s")
+    }
+}
+
+fn show_short_status(out: &mut impl Write, view: &snapshot::Status) -> Result<()> {
+    if let Some(session) = view
+        .session
+        .as_ref()
+        .filter(|session| session.state() != State::Stopped)
+    {
+        let label = format!(
+            "{}{}",
+            visible(&session.activity),
+            session
+                .category
+                .as_deref()
+                .map(|c| format!("@{}", visible(c)))
+                .unwrap_or_default()
+        );
+        let remaining = crate::cli::pomodoro::countdown(session.remaining(&view.as_of));
+        match (session.state(), session.phase()) {
+            (State::Running, Phase::Focus) => writeln!(out, "{remaining} {label}")?,
+            (State::Running, phase) => writeln!(out, "{remaining} {}", phase.label())?,
+            (State::Paused, Phase::Focus) => writeln!(out, "paused {remaining} {label}")?,
+            (State::Paused, phase) => writeln!(out, "paused {remaining} {}", phase.label())?,
+            (State::Ready, phase) => writeln!(out, "ready {}", phase.label())?,
+            (State::Stopped, _) => {}
+        }
+        return Ok(());
+    }
+    if let Some(entry) = view.current.as_ref() {
+        let secs = report::entry_seconds_at(entry, &view.as_of)?.unwrap_or(0);
+        let dur = if secs < 60 {
+            format!("{secs}s")
+        } else {
+            format!("{}h {:02}m", secs / 3600, (secs / 60) % 60)
+        };
+        let label = format!(
+            "{}{}",
+            visible(&entry.activity),
+            entry
+                .category
+                .as_deref()
+                .map(|c| format!("@{}", visible(c)))
+                .unwrap_or_default()
+        );
+        writeln!(out, "{dur} {label}")?;
+    }
+    Ok(())
+}
+
+fn show_timesheet(
+    out: &mut impl Write,
+    sheet: &Timesheet,
+    range: &report::ReportRange,
+    group_by: Group,
+) -> Result<()> {
+    writeln!(out, "{} to {} (end exclusive)", range.start, range.end)?;
+    let headers: Vec<String> = sheet
+        .days
+        .iter()
+        .map(|day| day.format("%a %m-%d").to_string())
+        .collect();
+    let name_width = sheet
+        .rows
+        .iter()
+        .map(|row| visible(&row.name).chars().count())
+        .max()
+        .unwrap_or(5)
+        .clamp(5, 28);
+    let col_width = 9usize;
+    let total_width = 8usize;
+
+    write!(out, "{:<name_width$}", "Group")?;
+    for header in &headers {
+        write!(out, "  {:>col_width$}", header)?;
+    }
+    writeln!(out, "  {:>total_width$}", "Total")?;
+
+    let rule_len = name_width + sheet.days.len() * (col_width + 2) + total_width + 2;
+    writeln!(out, "{}", "-".repeat(rule_len))?;
+
+    for row in &sheet.rows {
+        let label = visible(&row.name);
+        write!(out, "{:<name_width$}", label)?;
+        for &secs in &row.day_seconds {
+            write!(out, "  {:>col_width$}", short_cell_duration(secs))?;
+        }
+        writeln!(
+            out,
+            "  {:>total_width$}",
+            short_cell_duration(row.total_seconds)
+        )?;
+    }
+
+    writeln!(out, "{}", "-".repeat(rule_len))?;
+    write!(out, "{:<name_width$}", "Total")?;
+    for &secs in &sheet.day_totals {
+        write!(out, "  {:>col_width$}", short_cell_duration(secs))?;
+    }
+    writeln!(
+        out,
+        "  {:>total_width$}",
+        short_cell_duration(sheet.total_seconds)
+    )?;
+
+    if !sheet.unresolved_ids.is_empty() {
+        writeln!(
+            out,
+            "Unfinished imported entries excluded from totals: {}",
+            sheet
+                .unresolved_ids
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )?;
+    }
+    if matches!(group_by, Group::Tag) {
+        writeln!(
+            out,
+            "Entries with several tags contribute to each tag. Total counts each entry once."
+        )?;
+    }
+    Ok(())
+}
+
+fn show_import_summary(
+    out: &mut impl Write,
+    result: hs::domain::import::ImportSummary,
+    dry_run: bool,
+) -> Result<()> {
+    writeln!(
+        out,
+        "{}: {result}",
+        if dry_run { "Preview" } else { "Imported" }
+    )?;
+    if result.unresolved > 0 {
+        writeln!(
+            out,
+            "{}use `hs list --all` and `hs edit ID --end TIME` to finish imported open entries.",
+            if dry_run {
+                "After importing, "
+            } else {
+                "To review them, "
+            }
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn visible(text: &str) -> String {

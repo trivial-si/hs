@@ -106,10 +106,11 @@ pub fn task_status(
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TimerAction {
     Track(TaskId),
     Pomodoro(TaskId),
+    QuickStart(Box<crate::model::NewEntry>),
     Pause,
     Resume,
     Next,
@@ -141,8 +142,12 @@ pub fn timer(
                 // This is an explicitly confirmed replacement. Keep stopping
                 // the old session and starting the new one in this transaction
                 // so an invalid destination rolls back without losing work.
+                let config = crate::store::pomodoro_config_from(tx)?;
                 workflows::stop_in_transaction(tx, workflows::StopTime::Now, now)?;
-                pomodoro::start_task_in_transaction(tx, task, Default::default(), now)?;
+                pomodoro::start_task_in_transaction(tx, task, config, now)?;
+            }
+            TimerAction::QuickStart(entry) => {
+                workflows::start_in_transaction(tx, *entry, now)?;
             }
             TimerAction::Pause => {
                 pomodoro::pause_in_transaction(tx, now)?;

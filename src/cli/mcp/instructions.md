@@ -24,3 +24,7 @@ Preview, apply, and recover
 - Process task edits sequentially, because every preview binds the live timer revision as well as the task revision. On precondition_failed, reread context and the task, preserve intervening human edits, and reconsider the proposal. Do not blindly replace the revision token and retry the old edit.
 - If an execution response is lost, query hs_receipt with its request_id before retrying. Retry the identical request only when needed; a committed request returns its original receipt. A multi-task review is not one atomic batch: report applied, skipped and failed tasks accurately.
 - Do not start or stop a human work timer merely because you are processing tasks. Timer and lifecycle tools require the user's corresponding intent.
+
+Weekly review
+- For a weekly review or time summary request, stay read-only unless the user asks to edit tasks. Call hs_context first, then paginate hs_query for open tasks and entries over the requested period (using start_from/start_before or recorded ranges) until the scope is complete.
+- Group recorded time by category, activity, or quadrant; highlight overdue open tasks in Do and Plan, uncategorized work, and open Inbox items that need triage. Present clear numbers from the queried records and never fabricate totals from truncated pages.

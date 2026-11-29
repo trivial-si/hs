@@ -3,8 +3,12 @@ mod pomodoro;
 
 use chrono::NaiveDate;
 use hs::{
-    application::queries::Tasks,
-    domain::{pomodoro::State, tasks::Task},
+    application::queries::{Tasks, TuiReports},
+    domain::{
+        pomodoro::{Config, State},
+        report,
+        tasks::Task,
+    },
 };
 use ratatui::{
     Frame,
@@ -26,8 +30,19 @@ const MEANINGS: [&str; 5] = [
     "unclassified tasks",
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Tab {
+    #[default]
+    Matrix,
+    Reports,
+}
+
 pub(super) struct Screen<'a> {
     pub snapshot: &'a Tasks,
+    pub reports: Option<&'a TuiReports>,
+    pub tab: Tab,
+    pub report_scroll: u16,
+    pub pomo_config: Config,
     pub panes: [Vec<&'a Task>; 5],
     pub active: usize,
     pub selected: Option<i64>,
@@ -60,12 +75,12 @@ pub(super) enum Modal<'a> {
     },
 }
 
-/// Return the effective modal offset so the controller cannot accumulate
-/// invisible overscroll beyond the last page, including after a resize.
-pub(super) fn render(frame: &mut Frame, screen: &Screen<'_>) -> u16 {
+/// Return the effective modal and report scroll offsets so the controller cannot
+/// accumulate invisible overscroll beyond the last page, including after a resize.
+pub(super) fn render(frame: &mut Frame, screen: &Screen<'_>) -> (u16, u16) {
     let area = frame.area();
     if area.width == 0 || area.height == 0 {
-        return screen.modal_scroll;
+        return (screen.modal_scroll, screen.report_scroll);
     }
     if area.width < 20 || area.height < 8 {
         frame.render_widget(
@@ -73,7 +88,7 @@ pub(super) fn render(frame: &mut Frame, screen: &Screen<'_>) -> u16 {
                 .wrap(Wrap { trim: true }),
             area,
         );
-        return screen.modal_scroll;
+        return (screen.modal_scroll, screen.report_scroll);
     }
     let context_height = u16::from(area.height >= 18);
     let footer_height = if area.height < 12 { 2 } else { 3 };
@@ -90,13 +105,19 @@ pub(super) fn render(frame: &mut Frame, screen: &Screen<'_>) -> u16 {
     header(frame, areas[0], screen);
     pomodoro::render(frame, areas[1], screen);
     context(frame, areas[2], screen);
-    if areas[3].width >= 70 && areas[3].height >= 11 {
-        matrix(frame, areas[3], screen);
-    } else {
-        pane(frame, areas[3], screen, screen.active.min(4));
-    }
+    let report_scroll = match screen.tab {
+        Tab::Matrix => {
+            if areas[3].width >= 70 && areas[3].height >= 11 {
+                matrix(frame, areas[3], screen);
+            } else {
+                pane(frame, areas[3], screen, screen.active.min(4));
+            }
+            screen.report_scroll
+        }
+        Tab::Reports => reports_view(frame, areas[3], screen),
+    };
     footer(frame, areas[4], screen);
-    popup(frame, area, screen)
+    (popup(frame, area, screen), report_scroll)
 }
 
 fn accent(color: bool) -> Style {
@@ -127,9 +148,13 @@ fn header(frame: &mut Frame, area: Rect, screen: &Screen<'_>) {
         );
         return;
     }
+    let (view_label, toggle_label) = match screen.tab {
+        Tab::Matrix => ("MATRIX", "reports [r]"),
+        Tab::Reports => ("REPORTS", "matrix [r]"),
+    };
     let title = Line::from(vec![
         Span::styled(" hs ", accent(screen.color).add_modifier(Modifier::BOLD)),
-        Span::raw("MATRIX  |  "),
+        Span::raw(format!("{view_label}  |  {toggle_label}  |  ")),
         Span::raw(if screen.sound {
             "sound on [b]"
         } else {
@@ -140,15 +165,194 @@ fn header(frame: &mut Frame, area: Rect, screen: &Screen<'_>) {
 }
 
 fn context(frame: &mut Frame, area: Rect, screen: &Screen<'_>) {
-    let text = if screen.filter.is_empty() {
-        " Importance increases up  |  Urgency increases right".to_owned()
-    } else {
-        format!(
+    let text = match screen.tab {
+        Tab::Reports => {
+            " Today's timeline and this week's totals  |  j/k scroll  r return to matrix".to_owned()
+        }
+        Tab::Matrix if screen.filter.is_empty() => {
+            " Importance increases up  |  Urgency increases right".to_owned()
+        }
+        Tab::Matrix => format!(
             " Filter: {}  [Esc to clear]",
             crate::cli::visible(screen.filter)
-        )
+        ),
     };
     frame.render_widget(Paragraph::new(text).style(subdued(screen.color)), area);
+}
+
+fn reports_view(frame: &mut Frame, area: Rect, screen: &Screen<'_>) -> u16 {
+    let Some(data) = screen.reports else {
+        let block = Block::default()
+            .title(" REPORTS ")
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(accent(screen.color));
+        frame.render_widget(Paragraph::new("Loading reports...").block(block), area);
+        return 0;
+    };
+    if area.width >= 74 && area.height >= 10 {
+        let cols = Layout::horizontal([Constraint::Percentage(52), Constraint::Percentage(48)])
+            .split(area);
+        let charts = Layout::vertical([Constraint::Percentage(50), Constraint::Percentage(50)])
+            .split(cols[1]);
+        let scroll = today_entries_pane(frame, cols[0], data, screen);
+        bar_chart_pane(
+            frame,
+            charts[0],
+            &format!(
+                " WEEK BY CATEGORY ({}) ",
+                crate::cli::duration_seconds(data.week_by_category.total_seconds)
+            ),
+            &data.week_by_category.groups_seconds,
+            screen,
+        );
+        bar_chart_pane(
+            frame,
+            charts[1],
+            " WEEK BY DAY ",
+            &data.week_by_day.groups_seconds,
+            screen,
+        );
+        scroll
+    } else if area.height >= 8 {
+        let rows =
+            Layout::vertical([Constraint::Percentage(55), Constraint::Percentage(45)]).split(area);
+        let scroll = today_entries_pane(frame, rows[0], data, screen);
+        bar_chart_pane(
+            frame,
+            rows[1],
+            &format!(
+                " WEEK BY CATEGORY ({}) ",
+                crate::cli::duration_seconds(data.week_by_category.total_seconds)
+            ),
+            &data.week_by_category.groups_seconds,
+            screen,
+        );
+        scroll
+    } else {
+        today_entries_pane(frame, area, data, screen)
+    }
+}
+
+fn today_entries_pane(
+    frame: &mut Frame,
+    area: Rect,
+    data: &TuiReports,
+    screen: &Screen<'_>,
+) -> u16 {
+    let title = format!(
+        " TODAY ({} entries, {}) ",
+        data.today_entries.len(),
+        crate::cli::duration_seconds(data.today_total_seconds)
+    );
+    let block = Block::default()
+        .title(title)
+        .title_bottom(" j/k: scroll  r/Esc: matrix ")
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(accent(screen.color).add_modifier(Modifier::BOLD));
+    let inner = block.inner(area);
+    let width = usize::from(inner.width);
+    let mut lines = Vec::new();
+    if data.today_entries.is_empty() {
+        lines.push(Line::styled(
+            "No entries recorded today. Press S to start a quick timer.",
+            subdued(screen.color),
+        ));
+    } else {
+        for entry in &data.today_entries {
+            let start = entry.start.format("%H:%M");
+            let end = entry
+                .end
+                .map(|t| t.format("%H:%M").to_string())
+                .unwrap_or_else(|| {
+                    if entry.running {
+                        "now  ".into()
+                    } else {
+                        "open ".into()
+                    }
+                });
+            let dur = report::entry_seconds_at(entry, &data.as_of)
+                .ok()
+                .flatten()
+                .map(crate::cli::duration_seconds)
+                .unwrap_or_else(|| "   ?  ".into());
+            let cat = entry
+                .category
+                .as_deref()
+                .map(|c| format!("@{c}"))
+                .unwrap_or_default();
+            let tags = if entry.tags.is_empty() {
+                String::new()
+            } else {
+                format!(" #{}", entry.tags.join(" #"))
+            };
+            let raw = format!("{start}-{end} {dur} {}{cat}{tags}", entry.activity);
+            let style = if entry.running {
+                accent(screen.color).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            lines.push(Line::styled(clipped_title(&raw, width), style));
+        }
+    }
+    let max_scroll = lines.len().saturating_sub(usize::from(inner.height));
+    let scroll = usize::from(screen.report_scroll).min(max_scroll) as u16;
+    frame.render_widget(Paragraph::new(lines).block(block).scroll((scroll, 0)), area);
+    scroll
+}
+
+fn bar_chart_pane(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    groups: &[(String, i64)],
+    screen: &Screen<'_>,
+) {
+    let block = Block::default()
+        .title(title.to_owned())
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(subdued(screen.color));
+    let inner = block.inner(area);
+    let width = usize::from(inner.width);
+    let mut lines = Vec::new();
+    if groups.is_empty() {
+        lines.push(Line::styled(
+            "No recorded time this week.",
+            subdued(screen.color),
+        ));
+    } else {
+        let mut sorted = groups.to_vec();
+        // Keep chronological order for YYYY-MM-DD day rows; sort others largest-first.
+        let is_dates = sorted
+            .first()
+            .is_some_and(|(name, _)| name.len() == 10 && name.as_bytes()[4] == b'-');
+        if !is_dates {
+            sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        }
+        let max_seconds = sorted.iter().map(|(_, s)| *s).max().unwrap_or(1).max(1);
+        let label_width = width.min(14);
+        let bar_budget = width.saturating_sub(label_width + 9);
+        for (name, seconds) in sorted.into_iter().take(usize::from(inner.height)) {
+            let label = clipped_title(&name, label_width);
+            let pad = label_width.saturating_sub(UnicodeWidthStr::width(label.as_str()));
+            let filled = if bar_budget == 0 {
+                0
+            } else {
+                ((seconds as u128 * bar_budget as u128) / max_seconds as u128) as usize
+            }
+            .max(usize::from(seconds > 0 && bar_budget > 0));
+            let bar = "\u{2588}".repeat(filled);
+            let dur = crate::cli::duration_seconds(seconds);
+            lines.push(Line::from(vec![
+                Span::raw(format!("{label}{} ", " ".repeat(pad))),
+                Span::styled(bar, accent(screen.color)),
+                Span::raw(format!(" {dur}")),
+            ]));
+        }
+    }
+    frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 fn matrix(frame: &mut Frame, area: Rect, screen: &Screen<'_>) {
@@ -280,18 +484,29 @@ fn footer(frame: &mut Frame, area: Rect, screen: &Screen<'_>) {
     {
         message_style = message_style.add_modifier(Modifier::REVERSED);
     }
-    let (navigation, actions) = if area.width >= 70 {
-        (
-            "Arrows/Tab/1-5 panes  j/k tasks  Enter details  / search  ? help",
-            "n add  e rename  m move  d done  p pomo  Space timer  q quit",
-        )
-    } else if area.width >= 35 {
-        (
-            "Arrows/Tab panes  j/k tasks  ? help",
-            "n add  Enter details  q quit",
-        )
-    } else {
-        ("Arrows panes  ? help", "j/k tasks  q quit")
+    let (navigation, actions) = match screen.tab {
+        Tab::Reports => {
+            if area.width >= 70 {
+                (
+                    "r/Esc matrix  j/k scroll  PgUp/PgDn page  ? help",
+                    "S quick timer  Space pomo  x stop  b sound  q quit",
+                )
+            } else {
+                (
+                    "r/Esc matrix  j/k scroll  ? help",
+                    "S quick  Space pomo  q quit",
+                )
+            }
+        }
+        Tab::Matrix if area.width >= 70 => (
+            "Arrows/Tab/1-5 panes  j/k tasks  Enter details  r reports  / search  ? help",
+            "n add  e/c/t/g/o/u/m edit  d done  s/S track  p/Space pomo  q quit",
+        ),
+        Tab::Matrix if area.width >= 35 => (
+            "Arrows/Tab panes  j/k tasks  r reports  ? help",
+            "n add  Enter details  S quick  q quit",
+        ),
+        Tab::Matrix => ("Arrows panes  r reports  ? help", "j/k tasks  q quit"),
     };
     let mut lines = vec![Line::styled(
         crate::cli::visible(screen.message),
@@ -564,7 +779,7 @@ fn help() -> Text<'static> {
     Text::from(vec![
         Line::raw("Tasks are outcomes to finish; the matrix helps prioritize them."),
         Line::raw("Select a task, then Space for focus or s for ordinary tracking."),
-        Line::raw("For unplanned work without a task, use the CLI:"),
+        Line::raw("For unplanned work without a task, press S or run:"),
         Line::raw("  hs start 'Writing@Work'"),
         Line::raw(""),
         Line::raw("Tab / Shift-Tab   Change quadrant or inbox"),
@@ -577,12 +792,12 @@ fn help() -> Text<'static> {
         Line::raw("Home / End        First / last task"),
         Line::raw("Enter             Task details (PgUp/PgDn to scroll)"),
         Line::raw("/                 Search tasks; Esc clears the filter"),
+        Line::raw("r                 Toggle Today & Weekly Reports view"),
         Line::raw("n                 Add a task in the selected pane"),
-        Line::raw("e                 Rename selected task"),
-        Line::raw("u                 Set or clear its due date"),
-        Line::raw("m                 Move it to another quadrant or inbox"),
+        Line::raw("e / c / t         Rename / edit category / edit tags"),
+        Line::raw("g / o / u / m     Edit time label / notes / due date / quadrant"),
         Line::raw("d / a             Complete / archive selected task"),
-        Line::raw("s                 Start ordinary tracking"),
+        Line::raw("s / S             Track selected task / start ad-hoc quick entry"),
         Line::raw("p                 Start or continue its Pomodoro"),
         Line::raw("Space             Start / pause / resume / next phase"),
         Line::raw("N                 Start the offered next phase"),
@@ -652,6 +867,10 @@ mod tests {
         ];
         Screen {
             snapshot,
+            reports: None,
+            tab: Tab::Matrix,
+            report_scroll: 0,
+            pomo_config: Config::default(),
             panes: std::array::from_fn(|index| {
                 snapshot
                     .tasks
@@ -1100,5 +1319,25 @@ mod tests {
             position(&draw(&ui, 100, 30), "Current: work").0
                 < position(&draw(&ui, 100, 30), "Start new focus").0
         );
+    }
+
+    #[test]
+    fn reports_tab_renders_today_entries_and_weekly_bars_across_sizes() {
+        let (_dir, mut store) = timer_store(hs::domain::pomodoro::Config::default());
+        hs::application::pomodoro::stop(&mut store, &moment(1800)).unwrap();
+        let snapshot = timer_snapshot(&mut store, 1800);
+        let reports = hs::application::queries::tui_reports(&mut store, &moment(1800)).unwrap();
+        let mut ui = screen(&snapshot);
+        ui.tab = Tab::Reports;
+        ui.reports = Some(&reports);
+        for (width, height) in [(120, 36), (80, 24), (40, 14), (20, 8)] {
+            let rendered = text(&draw(&ui, width, height));
+            assert!(rendered.contains("TODAY"), "{width}x{height}: {rendered}");
+            if width >= 80 && height >= 24 {
+                assert!(rendered.contains("WEEK BY CATEGORY"), "{rendered}");
+                assert!(rendered.contains("WEEK BY DAY"), "{rendered}");
+                assert!(rendered.contains('\u{2588}'), "{rendered}");
+            }
+        }
     }
 }

@@ -50,7 +50,8 @@ impl Fixture {
             .args(args)
             .env("TZ", "UTC")
             .env("TERM", "xterm-256color")
-            .env("NO_COLOR", "1");
+            .env("NO_COLOR", "1")
+            .env("HS_NO_NOTIFY", "1");
         command
     }
 
